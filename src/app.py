@@ -6,10 +6,13 @@ from pathlib import Path
 import gc
 import json
 
-from PySide6.QtWidgets import QApplication, QMainWindow, QTabWidget, QMessageBox, QFileDialog, QErrorMessage
+from PySide6.QtWidgets import (
+    QApplication, QMainWindow, QTabWidget, QMessageBox, QFileDialog, QErrorMessage, QDockWidget, QSplitter
+)
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QIcon, QAction, QGuiApplication, QShortcut, QKeySequence, QFont
 
+import PySide6QtAds as QtAds
 import qdarktheme
 
 from src.dialogs import (
@@ -179,34 +182,51 @@ class ConlangDictionaryApp(QMainWindow):
     #region UI Creation Methods
 
     def create_widgets(self):
-        self.main_notebook = QTabWidget()
-        self.main_notebook.setStyleSheet("""
-            QTabBar::tab {
-                padding-left: 10px;
-                padding-right: 10px;
-                padding-top: 6px;
-                padding-bottom: 6px;
-            }
-        """)
-        self.setCentralWidget(self.main_notebook)
+        QtAds.CDockManager.setConfigFlag(QtAds.CDockManager.eConfigFlag.FloatingContainerHasWidgetTitle, True)
+        QtAds.CDockManager.setConfigFlag(QtAds.CDockManager.eConfigFlag.OpaqueSplitterResize, True)
+        QtAds.CDockManager.setConfigFlag(QtAds.CDockManager.eConfigFlag.DockAreaHasTabsMenuButton, True)
 
-        self.tab_alphabet = AlphabetTab(self)
+        self.dock_manager = QtAds.CDockManager(self)
+
         self.tab_dictionary = DictionaryTab(self)
         self.tab_word_generator = WordGenTab(self)
         self.tab_grammar = NotesTab(self)
+        self.tab_alphabet = AlphabetTab(self)
         self.tab_ipa = IPATab(self)
         self.tab_stats = StatsTab(self)
         self.tab_help = HelpTab(self)
 
+        panels = [
+            ("Dictionary", self.tab_dictionary), ("Word Generator", self.tab_word_generator),
+            ("Notes", self.tab_grammar), ("Alphabet", self.tab_alphabet), ("IPA", self.tab_ipa),
+            ("Stats", self.tab_stats), ("How To / Help", self.tab_help),
+        ]
+
+        self.docks = []
+        first_area = None
+
+        for title, widget in panels:
+            dock = QtAds.CDockWidget(self.dock_manager, title)
+            dock.setWidget(widget)
+
+            if first_area is None:
+                first_area = self.dock_manager.addDockWidget(QtAds.DockWidgetArea.CenterDockWidgetArea, dock)
+            else:
+                self.dock_manager.addDockWidgetTabToArea(dock, first_area)
+
+            self.docks.append(dock)
+
+        self.docks[0].raise_()
+
         self.create_menu_bar()
 
-        self.main_notebook.addTab(self.tab_dictionary, 'Dictionary')
-        self.main_notebook.addTab(self.tab_word_generator, 'Word Generator')
-        self.main_notebook.addTab(self.tab_grammar, 'Notes')
-        self.main_notebook.addTab(self.tab_alphabet, 'Custom Alphabet')
-        self.main_notebook.addTab(self.tab_ipa, 'IPA Chart')
-        self.main_notebook.addTab(self.tab_stats, 'Statistics')
-        self.main_notebook.addTab(self.tab_help, 'How To Use / Help')
+    def make_dock(self, title: str, widget) -> QDockWidget:
+        dock = QDockWidget(title, self)
+        dock.setObjectName(title)
+        dock.setWidget(widget)
+        dock.setAllowedAreas(Qt.DockWidgetArea.AllDockWidgetAreas)
+
+        return dock
 
     def create_menu_bar(self):
         self.menu_bar = self.menuBar()
@@ -279,6 +299,10 @@ class ConlangDictionaryApp(QMainWindow):
         ko_fi = QAction("Support Project on Ko-Fi", self)
         ko_fi.triggered.connect(self.donate_kofi)
         supportMenu.addAction(ko_fi)
+
+        view_menu = self.menuBar().addMenu("Panels")
+        for dock in self.docks:
+            view_menu.addAction(dock.toggleViewAction())
     #endregion
 
     #region Menu Bar

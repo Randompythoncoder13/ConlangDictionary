@@ -1,43 +1,50 @@
 import os
 import re
-import csv
-import json
-import uuid
-import html
-import shutil
-import sys
-import markdown
-import base64
+from pathlib import Path
 
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QGroupBox, QLabel, QTextBrowser,
-    QPushButton, QToolButton, QListWidget, QTableWidget, QTableWidgetItem,
-    QMessageBox, QInputDialog, QSplitter, QDialog, QFileDialog, QMenu,
-    QApplication, QLineEdit, QFrame, QButtonGroup
+    QWidget,
+    QVBoxLayout,
+    QHBoxLayout,
+    QGroupBox,
+    QLabel,
+    QTextBrowser,
+    QPushButton,
+    QToolButton,
+    QListWidget,
+    QTableWidget,
+    QTableWidgetItem,
+    QMessageBox,
+    QInputDialog,
+    QSplitter,
+    QDialog,
+    QFileDialog,
+    QMenu,
+    QApplication,
+    QLineEdit,
+    QFrame,
+    QButtonGroup,
+    QCheckBox,
 )
 from PySide6.QtGui import (
-    QTextCursor, QFont, QAction, QImage, QSyntaxHighlighter,
-    QTextCharFormat, QColor, QKeySequence, QShortcut
+    QTextCursor,
+    QTextDocument,
+    QFont,
+    QAction,
+    QImage,
+    QSyntaxHighlighter,
+    QTextCharFormat,
+    QColor,
+    QKeySequence,
+    QShortcut,
 )
-from PySide6.QtCore import Qt, QTimer, QPoint, QRect, QEvent, QUrl
+from PySide6.QtCore import Qt, QTimer, QPoint, QRect, QEvent, QUrl, QBuffer, QIODevice
 from PySide6.QtWebEngineWidgets import QWebEngineView
 
-from src.custom_widgets import IPAPickerPopup, GrammarEditor
-from src.dialogs import GlossDialog
-from src.functions import load_sections
-
-TABLE_MACRO_RE = re.compile(r"\{\{table:([^}]+)\}\}")
-FONT_MACRO_RE = re.compile(r"\{\{f:([^}]+)\}\}")
-IPA_MACRO_RE = re.compile(r"\{\{ipa:([^}]+)\}\}")
-SC_MACRO_RE = re.compile(r"\{\{sc:([^}]+)\}\}")
-RULE_MACRO_RE = re.compile(r"\{\{rule:([^}]+)\}\}")
-
-GLOSS_BLOCK_RE = re.compile(r"^:::\s*gloss(?:\s+([^\n]*))?\n(.*?)\n^:::\s*$", re.MULTILINE | re.DOTALL)
-CALLOUT_BLOCK_RE = re.compile(
-    r"^:::\s*(note|example|rule|warning)(?:\s+([^\n]*))?\n(.*?)\n^:::\s*$",
-    re.MULTILINE | re.DOTALL | re.IGNORECASE
-)
-GRAMMAR_TAG_RE = re.compile(r"\b([123]?(?:SG|PL|DU)|[A-Z]{2,6})\b")
+from src.backend.help_content import CONLANGMARK_SYNTAX_HELP_HTML
+from src.backend.markup import build_callout_template, build_gloss_block_template
+from src.frontend.desktop.custom_widgets import IPAPickerPopup, GrammarEditor
+from src.frontend.desktop.dialogs import GlossDialog, WordPickerDialog
 
 
 class ConlangMarkupHighlighter(QSyntaxHighlighter):
@@ -69,37 +76,31 @@ class ConlangMarkupHighlighter(QSyntaxHighlighter):
             c_italic = "#0550ae"
             c_quote = "#57606a"
 
-        # Headings
         h_fmt = QTextCharFormat()
         h_fmt.setForeground(QColor(c_heading))
         h_fmt.setFontWeight(QFont.Weight.Bold)
         self.rules.append((re.compile(r"^#{1,6}\s.*$"), h_fmt))
 
-        # Bold
         b_fmt = QTextCharFormat()
         b_fmt.setForeground(QColor(c_bold))
         b_fmt.setFontWeight(QFont.Weight.Bold)
         self.rules.append((re.compile(r"\*\*[^*]+\*\*"), b_fmt))
 
-        # Italic
         i_fmt = QTextCharFormat()
         i_fmt.setForeground(QColor(c_italic))
         i_fmt.setFontItalic(True)
         self.rules.append((re.compile(r"(?<!\*)\*[^*\n]+\*(?!\*)"), i_fmt))
 
-        # Macros
         m_fmt = QTextCharFormat()
         m_fmt.setForeground(QColor(c_macro))
         m_fmt.setFontWeight(QFont.Weight.DemiBold)
         self.rules.append((re.compile(r"\{\{[a-zA-Z]+:[^}]+\}\}"), m_fmt))
 
-        # Fencing
         blk_fmt = QTextCharFormat()
         blk_fmt.setForeground(QColor(c_block))
         blk_fmt.setFontWeight(QFont.Weight.Bold)
         self.rules.append((re.compile(r"^:::.*$"), blk_fmt))
 
-        # Blockquotes
         q_fmt = QTextCharFormat()
         q_fmt.setForeground(QColor(c_quote))
         q_fmt.setFontItalic(True)
@@ -116,12 +117,12 @@ class NotesTab(QWidget):
     def __init__(self, main_app):
         super().__init__()
         self.main_app = main_app
-        self.is_dark_mode = getattr(main_app, "is_dark_mode", False)
+        self.backend = main_app.backend
+        self.is_dark_mode = self.backend.get_theme_mode() == "dark"
 
         self._loading = False
         self._loading_table = False
         self.current_section_index = None
-        self.sections = load_sections(main_app)
 
         self.autosave_timer = QTimer(self)
         self.autosave_timer.setSingleShot(True)
@@ -171,6 +172,7 @@ class NotesTab(QWidget):
         editor_v_layout.setSpacing(6)
 
         editor_v_layout.addWidget(self._build_toolbar())
+        editor_v_layout.addWidget(self._build_find_replace_bar())
 
         self.editor_splitter = QSplitter(Qt.Orientation.Horizontal)
         self.editor_splitter.setHandleWidth(6)
@@ -181,7 +183,8 @@ class NotesTab(QWidget):
             "Tip: Use {{f:word}} for conlang script, {{table:Name}} for tables, "
             "or click 'Gloss Block' / 'Callout' in the toolbar."
         )
-        self.editor.setStyleSheet("""
+        self.editor.setStyleSheet(
+            """
             QTextEdit {
                 background-color: palette(base);
                 border: 1px solid palette(mid);
@@ -191,7 +194,8 @@ class NotesTab(QWidget):
                 font-size: 13px;
                 line-height: 1.5;
             }
-        """)
+            """
+        )
         self.highlighter = ConlangMarkupHighlighter(self.editor.document(), self.is_dark_mode)
         self.editor.textChanged.connect(self._on_editor_text_changed)
 
@@ -203,7 +207,6 @@ class NotesTab(QWidget):
         self.editor_splitter.setSizes([450, 450])
 
         editor_v_layout.addWidget(self.editor_splitter, 1)
-
         editor_v_layout.addWidget(self._build_status_bar())
 
         editor_h_layout.addWidget(editor_pane, 1)
@@ -223,7 +226,8 @@ class NotesTab(QWidget):
 
         self.section_list = QListWidget()
         self.section_list.setAlternatingRowColors(False)
-        self.section_list.setStyleSheet("""
+        self.section_list.setStyleSheet(
+            """
             QListWidget {
                 border: 1px solid palette(mid);
                 border-radius: 5px;
@@ -236,7 +240,8 @@ class NotesTab(QWidget):
             QListWidget::item:selected {
                 font-weight: bold;
             }
-        """)
+            """
+        )
         self.section_list.currentRowChanged.connect(self._on_section_selected)
         layout.addWidget(self.section_list, 1)
 
@@ -262,14 +267,19 @@ class NotesTab(QWidget):
         btn_row_order = QHBoxLayout()
         btn_row_order.setSpacing(4)
 
-        move_up_btn = QPushButton("↑ Move Up")
+        dup_btn = QPushButton("Duplicate")
+        dup_btn.setToolTip("Duplicate the selected chapter")
+        dup_btn.clicked.connect(self._duplicate_section)
+
+        move_up_btn = QPushButton("↑ Up")
         move_up_btn.setToolTip("Move chapter up")
         move_up_btn.clicked.connect(lambda: self._move_section(-1))
 
-        move_down_btn = QPushButton("↓ Move Down")
+        move_down_btn = QPushButton("↓ Down")
         move_down_btn.setToolTip("Move chapter down")
         move_down_btn.clicked.connect(lambda: self._move_section(1))
 
+        btn_row_order.addWidget(dup_btn)
         btn_row_order.addWidget(move_up_btn)
         btn_row_order.addWidget(move_down_btn)
         layout.addLayout(btn_row_order)
@@ -278,7 +288,8 @@ class NotesTab(QWidget):
 
     def _build_toolbar(self):
         bar = QFrame()
-        bar.setStyleSheet("""
+        bar.setStyleSheet(
+            """
             QFrame {
                 background-color: palette(window);
                 border: 1px solid palette(mid);
@@ -288,7 +299,8 @@ class NotesTab(QWidget):
                 padding: 4px 8px;
                 border-radius: 4px;
             }
-        """)
+            """
+        )
         layout = QHBoxLayout(bar)
         layout.setContentsMargins(6, 4, 6, 4)
         layout.setSpacing(4)
@@ -396,6 +408,11 @@ class NotesTab(QWidget):
 
         layout.addWidget(self._make_vsep())
 
+        word_macro_btn = QPushButton("Cite Word")
+        word_macro_btn.setToolTip("Insert a live dictionary word citation {{w:word}}")
+        word_macro_btn.clicked.connect(self._insert_word_macro)
+        layout.addWidget(word_macro_btn)
+
         table_macro_btn = QPushButton("Embed Table")
         table_macro_btn.setToolTip("Embed a dynamic Grammar Table {{table:Name}}")
         table_macro_btn.clicked.connect(self._insert_table_macro)
@@ -406,7 +423,26 @@ class NotesTab(QWidget):
         image_btn.clicked.connect(self._insert_image)
         layout.addWidget(image_btn)
 
-        help_btn = QPushButton("Syntax Guide")
+        find_btn = QPushButton("Find")
+        find_btn.setToolTip("Find & Replace in chapter (Ctrl+F / Ctrl+H)")
+        find_btn.clicked.connect(self._toggle_find_bar)
+        layout.addWidget(find_btn)
+
+        export_btn = QToolButton()
+        export_btn.setText("Export ▾")
+        export_btn.setToolTip("Export current chapter or entire language reference")
+        export_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        export_menu = QMenu(export_btn)
+        export_menu.addAction("Export Chapter as HTML...", self._export_chapter_html)
+        export_menu.addAction("Export Chapter as Markdown...", self._export_chapter_markdown)
+        export_menu.addAction("Export Chapter as PDF...", self._export_chapter_pdf)
+        export_menu.addSeparator()
+        export_menu.addAction("Export Full Language Reference...", self._export_full_reference)
+        export_btn.setMenu(export_menu)
+        layout.addWidget(export_btn)
+
+        help_btn = QPushButton("Syntax")
+        help_btn.setToolTip("ConlangMark Syntax Guide")
         help_btn.clicked.connect(self._show_syntax_help)
         layout.addWidget(help_btn)
 
@@ -415,11 +451,13 @@ class NotesTab(QWidget):
         self.view_group = QButtonGroup(self)
         self.view_group.setExclusive(True)
 
-        for idx, (label, tip) in enumerate((
-            ("Write", "Editor only"),
-            ("Split", "Side-by-side Editor and Live Preview"),
-            ("Read", "Clean Reader view only"),
-        )):
+        for idx, (label, tip) in enumerate(
+            (
+                ("Write", "Editor only"),
+                ("Split", "Side-by-side Editor and Live Preview"),
+                ("Read", "Clean Reader view only"),
+            )
+        ):
             btn = QPushButton(label)
             btn.setCheckable(True)
             btn.setToolTip(tip)
@@ -429,7 +467,6 @@ class NotesTab(QWidget):
             layout.addWidget(btn)
 
         self.view_group.idClicked.connect(self._set_view_mode)
-
         return bar
 
     def _build_status_bar(self):
@@ -466,10 +503,121 @@ class NotesTab(QWidget):
         sep.setFrameShadow(QFrame.Shadow.Sunken)
         return sep
 
+    def _build_find_replace_bar(self):
+        self.find_bar = QFrame()
+        self.find_bar.setStyleSheet(
+            """
+            QFrame {
+                background-color: palette(window);
+                border: 1px solid palette(mid);
+                border-radius: 6px;
+            }
+            """
+        )
+        layout = QHBoxLayout(self.find_bar)
+        layout.setContentsMargins(6, 4, 6, 4)
+        layout.setSpacing(6)
+
+        self.find_input = QLineEdit()
+        self.find_input.setPlaceholderText("Find...")
+        self.find_input.setClearButtonEnabled(True)
+        self.find_input.returnPressed.connect(lambda: self._find_text(backward=False))
+        layout.addWidget(self.find_input, 2)
+
+        self.replace_input = QLineEdit()
+        self.replace_input.setPlaceholderText("Replace with...")
+        self.replace_input.setClearButtonEnabled(True)
+        layout.addWidget(self.replace_input, 2)
+
+        self.find_case_chk = QCheckBox("Case")
+        layout.addWidget(self.find_case_chk)
+
+        btn_prev = QPushButton("Prev")
+        btn_prev.clicked.connect(lambda: self._find_text(backward=True))
+        btn_next = QPushButton("Next")
+        btn_next.clicked.connect(lambda: self._find_text(backward=False))
+        btn_replace = QPushButton("Replace")
+        btn_replace.clicked.connect(self._replace_current)
+        btn_replace_all = QPushButton("Replace All")
+        btn_replace_all.clicked.connect(self._replace_all)
+        btn_close = QPushButton("✕")
+        btn_close.setFixedWidth(26)
+        btn_close.clicked.connect(self.find_bar.hide)
+
+        for b in (btn_prev, btn_next, btn_replace, btn_replace_all, btn_close):
+            layout.addWidget(b)
+
+        self.find_bar.hide()
+        return self.find_bar
+
+    def _toggle_find_bar(self, focus_replace: bool = False):
+        self.find_bar.setVisible(True)
+        selected = self.editor.textCursor().selectedText()
+        if selected and "\u2029" not in selected:
+            self.find_input.setText(selected)
+        if focus_replace:
+            self.replace_input.setFocus()
+            self.replace_input.selectAll()
+        else:
+            self.find_input.setFocus()
+            self.find_input.selectAll()
+
+    def _find_text(self, backward: bool = False):
+        query = self.find_input.text()
+        if not query:
+            return
+        flags = QTextDocument.FindFlag(0)
+        if backward:
+            flags |= QTextDocument.FindFlag.FindBackward
+        if self.find_case_chk.isChecked():
+            flags |= QTextDocument.FindFlag.FindCaseSensitively
+
+        found = self.editor.find(query, flags)
+        if not found:
+            # Wrap around
+            cursor = self.editor.textCursor()
+            cursor.movePosition(
+                QTextCursor.MoveOperation.End if backward else QTextCursor.MoveOperation.Start
+            )
+            self.editor.setTextCursor(cursor)
+            self.editor.find(query, flags)
+
+    def _replace_current(self):
+        query = self.find_input.text()
+        if not query:
+            return
+        cursor = self.editor.textCursor()
+        selected = cursor.selectedText()
+        matches = (
+            selected == query if self.find_case_chk.isChecked() else selected.lower() == query.lower()
+        )
+        if matches:
+            cursor.insertText(self.replace_input.text())
+        self._find_text(backward=False)
+
+    def _replace_all(self):
+        query = self.find_input.text()
+        if not query:
+            return
+        replacement = self.replace_input.text()
+        text = self.editor.toPlainText()
+        if self.find_case_chk.isChecked():
+            count = text.count(query)
+            new_text = text.replace(query, replacement)
+        else:
+            pattern = re.compile(re.escape(query), re.IGNORECASE)
+            new_text, count = pattern.subn(lambda _: replacement, text)
+        if count:
+            self.editor.setPlainText(new_text)
+            if hasattr(self.main_app, "show_status"):
+                self.main_app.show_status(f"Replaced {count} occurrence(s).")
+
     def _setup_shortcuts(self):
         QShortcut(QKeySequence("Ctrl+B"), self.editor, activated=lambda: self._wrap_selection("**"))
         QShortcut(QKeySequence("Ctrl+I"), self.editor, activated=lambda: self._wrap_selection("*"))
         QShortcut(QKeySequence("Ctrl+K"), self.editor, activated=lambda: self._wrap_selection("{{f:", "}}"))
+        QShortcut(QKeySequence("Ctrl+F"), self, activated=lambda: self._toggle_find_bar(False))
+        QShortcut(QKeySequence("Ctrl+H"), self, activated=lambda: self._toggle_find_bar(True))
         QShortcut(QKeySequence("Ctrl+S"), self, activated=self.save_grammar_rules)
 
     def _set_view_mode(self, mode_id: int):
@@ -498,6 +646,15 @@ class NotesTab(QWidget):
         create_table_btn = QPushButton("Create Table")
         create_table_btn.clicked.connect(self.create_grammar_table)
         table_controls_layout.addWidget(create_table_btn)
+
+        table_manage_row = QHBoxLayout()
+        rename_table_btn = QPushButton("Rename")
+        rename_table_btn.clicked.connect(self.rename_grammar_table)
+        dup_table_btn = QPushButton("Duplicate")
+        dup_table_btn.clicked.connect(self.duplicate_grammar_table)
+        table_manage_row.addWidget(rename_table_btn)
+        table_manage_row.addWidget(dup_table_btn)
+        table_controls_layout.addLayout(table_manage_row)
 
         delete_table_btn = QPushButton("Delete Table")
         delete_table_btn.clicked.connect(self.delete_grammar_table)
@@ -531,11 +688,16 @@ class NotesTab(QWidget):
         self.remove_col_btn = QPushButton("Remove Column")
         self.remove_col_btn.clicked.connect(self.remove_table_column)
 
+        self.table_custom_font_chk = QCheckBox("Conlang Font")
+        self.table_custom_font_chk.setToolTip("Display grammar table cells in the project's custom font")
+        self.table_custom_font_chk.toggled.connect(self._apply_table_font)
+
         table_edit_controls_layout.addWidget(self.add_row_btn)
         table_edit_controls_layout.addWidget(self.remove_row_btn)
-        table_edit_controls_layout.addStretch()
         table_edit_controls_layout.addWidget(self.add_col_btn)
         table_edit_controls_layout.addWidget(self.remove_col_btn)
+        table_edit_controls_layout.addStretch()
+        table_edit_controls_layout.addWidget(self.table_custom_font_chk)
 
         table_editor_layout.addLayout(table_edit_controls_layout)
 
@@ -554,40 +716,33 @@ class NotesTab(QWidget):
         table_editor_layout.addWidget(save_table_btn)
 
         tables_layout.addWidget(table_editor_frame)
-
         return tables_frame
 
+    # --- Chapter Operations ---
+
     def load_grammar_rules(self):
-        """Reload chapters from main_app.grammar_data (e.g. on tab activation)."""
         keep_index = self.current_section_index or 0
-        self.sections = load_sections(self.main_app)
         self._populate_section_list(select_index=keep_index)
 
     def save_grammar_rules(self):
         self.autosave_timer.stop()
-        self._persist_sections()
+        self.backend.grammar.save()
         self.save_status_label.setText("All changes saved")
 
-    def _persist_sections(self):
-        payload = json.dumps({"sections": self.sections})
-        self.main_app.grammar_data['rules'] = payload
-        self.main_app.save_grammar()
-
     def _autosave_rules(self):
-        self._persist_sections()
+        self.backend.grammar.save()
         self.save_status_label.setText("All changes saved")
 
     def _populate_section_list(self, select_index=0):
+        sections = self.backend.grammar.get_sections()
         self._loading = True
         self.section_list.clear()
-
-        for section in self.sections:
-            self.section_list.addItem(section['title'])
-
+        for section in sections:
+            self.section_list.addItem(section["title"])
         self._loading = False
 
-        if self.sections:
-            select_index = max(0, min(select_index, len(self.sections) - 1))
+        if sections:
+            select_index = max(0, min(select_index, len(sections) - 1))
             self.section_list.setCurrentRow(select_index)
 
         if hasattr(self, "chapter_search") and self.chapter_search.text():
@@ -600,15 +755,15 @@ class NotesTab(QWidget):
             item.setHidden(bool(q) and q not in item.text().lower())
 
     def _on_section_selected(self, row):
-        if row < 0 or row >= len(self.sections):
+        section = self.backend.grammar.get_section(row)
+        if section is None:
             self.current_section_index = None
             self.chapter_title_label.setText("Chapter: —")
             return
 
         self.current_section_index = row
-        section = self.sections[row]
-        content = section.get('content', '')
-        title = section.get('title', 'Untitled')
+        content = section.get("content", "")
+        title = section.get("title", "Untitled")
 
         self.chapter_title_label.setText(f"Chapter: {title}")
 
@@ -624,545 +779,96 @@ class NotesTab(QWidget):
         if not ok or not title.strip():
             return
 
-        title = title.strip()
-        if any(s['title'] == title for s in self.sections):
-            QMessageBox.warning(self, "Duplicate", f"A chapter named '{title}' already exists.")
+        try:
+            self.backend.grammar.add_section(title)
+        except ValueError as e:
+            QMessageBox.warning(self, "Duplicate", str(e))
             return
 
-        self.sections.append({"id": str(uuid.uuid4()), "title": title, "content": f"# {title}\n\n"})
-        self._persist_sections()
-        self._populate_section_list(select_index=len(self.sections) - 1)
+        self._populate_section_list(select_index=len(self.backend.grammar.get_sections()) - 1)
         self.editor.setFocus()
 
     def _rename_section(self):
         row = self.section_list.currentRow()
-        if row < 0:
+        section = self.backend.grammar.get_section(row)
+        if section is None:
             return
 
-        old_title = self.sections[row]['title']
-        title, ok = QInputDialog.getText(self, "Rename Chapter", "Chapter title:", text=old_title)
+        title, ok = QInputDialog.getText(self, "Rename Chapter", "Chapter title:", text=section["title"])
         if not ok or not title.strip():
             return
 
-        title = title.strip()
-        if any(i != row and s['title'] == title for i, s in enumerate(self.sections)):
-            QMessageBox.warning(self, "Duplicate", f"A chapter named '{title}' already exists.")
+        try:
+            self.backend.grammar.rename_section(row, title)
+        except ValueError as e:
+            QMessageBox.warning(self, "Duplicate", str(e))
             return
 
-        self.sections[row]['title'] = title
-        self._persist_sections()
         self._populate_section_list(select_index=row)
+
+    def _duplicate_section(self):
+        row = self.section_list.currentRow()
+        if self.backend.grammar.get_section(row) is None:
+            return
+        self.backend.grammar.duplicate_section(row)
+        self._populate_section_list(select_index=row + 1)
 
     def _delete_section(self):
         row = self.section_list.currentRow()
-        if row < 0:
+        section = self.backend.grammar.get_section(row)
+        if section is None:
             return
 
-        title = self.sections[row]['title']
         reply = QMessageBox.question(
-            self, "Confirm Delete", f"Delete chapter '{title}'? This cannot be undone.",
+            self,
+            "Confirm Delete",
+            f"Delete chapter '{section['title']}'? This cannot be undone.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No
+            QMessageBox.StandardButton.No,
         )
         if reply != QMessageBox.StandardButton.Yes:
             return
 
-        del self.sections[row]
-        if not self.sections:
-            self.sections.append({"id": str(uuid.uuid4()), "title": "General", "content": ""})
-
-        self._persist_sections()
-        self._populate_section_list(select_index=max(0, row - 1))
+        next_index = self.backend.grammar.delete_section(row)
+        self._populate_section_list(select_index=next_index)
 
     def _move_section(self, direction: int):
         row = self.section_list.currentRow()
         if row < 0:
             return
-        new_row = row + direction
-        if new_row < 0 or new_row >= len(self.sections):
-            return
-
-        self.sections[row], self.sections[new_row] = self.sections[new_row], self.sections[row]
-        self._persist_sections()
-        self._populate_section_list(select_index=new_row)
+        new_row = self.backend.grammar.move_section(row, direction)
+        if new_row != row:
+            self._populate_section_list(select_index=new_row)
 
     def _on_editor_text_changed(self):
         if self._loading or self.current_section_index is None:
             return
 
         text = self.editor.toPlainText()
-        self.sections[self.current_section_index]['content'] = text
+        self.backend.grammar.update_section_content(self.current_section_index, text, persist=False)
         self.save_status_label.setText("Unsaved changes...")
         self._update_word_count(text)
         self._update_preview(text)
         self.autosave_timer.start()
 
     def _update_word_count(self, text: str):
-        words = len(text.split()) if text.strip() else 0
-        chars = len(text)
+        words, chars = self.backend.grammar.count_words_and_chars(text)
         self.word_count_label.setText(f"{words:,} words  •  {chars:,} chars")
 
     def _update_preview(self, markdown_text: str):
-        processed = self._expand_gloss_blocks(markdown_text)
-        processed = self._expand_callout_blocks(processed)
-
-        processed = self._expand_table_macros(processed)
-
-        processed = self._expand_inline_macros(processed)
-
-        body_html = markdown.markdown(
-            processed,
-            extensions=['tables', 'sane_lists', 'fenced_code', 'nl2br']
-        )
-
-        font_face_css = ""
-        conlang_font_family = "ConlangCustomFont"
-        font_path = getattr(self.main_app, "font_path", None)
-
-        if font_path and os.path.exists(font_path):
-            try:
-                with open(font_path, "rb") as font_file:
-                    font_base64 = base64.b64encode(font_file.read()).decode('utf-8')
-                    font_face_css = f"""
-                        @font-face {{
-                            font-family: "{conlang_font_family}";
-                            src: url(data:font/truetype;base64,{font_base64}) format('truetype');
-                        }}
-                    """
-            except OSError:
-                pass
-
-        if getattr(self, 'is_dark_mode', False):
-            bg_color = "#0d1117"
-            surface_color = "#161b22"
-            text_color = "#e6edf3"
-            muted_color = "#8b949e"
-            border_color = "#30363d"
-            th_bg = "#21262d"
-            row_th_bg = "#1b2028"
-            accent_color = "#58a6ff"
-            code_bg = "rgba(110,118,129,0.25)"
-        else:
-            bg_color = "#ffffff"
-            surface_color = "#f6f8fa"
-            text_color = "#1f2328"
-            muted_color = "#57606a"
-            border_color = "#d0d7de"
-            th_bg = "#eaeef2"
-            row_th_bg = "#f0f3f6"
-            accent_color = "#0969da"
-            code_bg = "#eff1f3"
-
-        full_html = f"""
-        <!DOCTYPE html>
-        <html>
-        <head>
-            <meta charset="utf-8">
-            <style>
-                {font_face_css}
-
-                * {{ box-sizing: border-box; }}
-                body {{
-                    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Inter", sans-serif;
-                    line-height: 1.7;
-                    color: {text_color};
-                    background-color: {bg_color};
-                    padding: 28px 36px;
-                    max-width: 880px;
-                    margin: 0 auto;
-                    font-size: 15px;
-                }}
-                h1, h2, h3, h4 {{
-                    color: {text_color};
-                    font-weight: 650;
-                    line-height: 1.3;
-                    margin-top: 1.5em;
-                    margin-bottom: 0.5em;
-                }}
-                h1 {{
-                    font-size: 1.85em;
-                    padding-bottom: 0.3em;
-                    border-bottom: 2px solid {border_color};
-                    margin-top: 0.2em;
-                }}
-                h2 {{
-                    font-size: 1.4em;
-                    padding-bottom: 0.2em;
-                    border-bottom: 1px solid {border_color};
-                }}
-                h3 {{ font-size: 1.15em; }}
-                hr {{
-                    border: none;
-                    border-top: 1px solid {border_color};
-                    margin: 24px 0;
-                }}
-
-                /* Conlang Script & Linguistic Inline Badges */
-                .conlang-script {{
-                    font-family: "{conlang_font_family}", sans-serif;
-                    font-size: 1.25em;
-                    line-height: 1.2;
-                    padding: 0 2px;
-                }}
-                .ipa-badge {{
-                    font-family: "Charis SIL", "Doulos SIL", "Gentium Plus", "Noto Sans", "Segoe UI", sans-serif;
-                    background-color: {code_bg};
-                    padding: 1px 6px;
-                    border-radius: 4px;
-                    font-size: 0.95em;
-                }}
-                .sc {{
-                    font-variant: small-caps;
-                    font-size: 0.92em;
-                    letter-spacing: 0.04em;
-                    font-weight: 600;
-                    color: {accent_color};
-                }}
-                .sound-rule {{
-                    font-family: "Charis SIL", "Doulos SIL", "Gentium Plus", monospace;
-                    background-color: {surface_color};
-                    border: 1px solid {border_color};
-                    padding: 2px 8px;
-                    border-radius: 5px;
-                    font-weight: 500;
-                }}
-
-                /* Interlinear Gloss Blocks */
-                .gloss-card {{
-                    background-color: {surface_color};
-                    border: 1px solid {border_color};
-                    border-left: 4px solid {accent_color};
-                    border-radius: 6px;
-                    padding: 12px 16px;
-                    margin: 16px 0;
-                    overflow-x: auto;
-                }}
-                .gloss-title {{
-                    font-size: 0.8em;
-                    text-transform: uppercase;
-                    letter-spacing: 0.06em;
-                    color: {muted_color};
-                    margin-bottom: 6px;
-                    font-weight: 600;
-                }}
-                .gloss-units {{
-                    display: flex;
-                    flex-wrap: wrap;
-                    gap: 10px 22px;
-                    margin-bottom: 6px;
-                }}
-                .gloss-unit {{
-                    display: flex;
-                    flex-direction: column;
-                }}
-                .gloss-line-0 {{
-                    font-weight: 600;
-                    font-style: italic;
-                    color: {text_color};
-                }}
-                .gloss-line-extra {{
-                    color: {text_color};
-                }}
-                .gloss-line-tags {{
-                    font-size: 0.92em;
-                    color: {muted_color};
-                }}
-                .gloss-translation {{
-                    margin-top: 6px;
-                    padding-top: 6px;
-                    border-top: 1px dashed {border_color};
-                    color: {text_color};
-                }}
-
-                /* Callout Cards */
-                .callout {{
-                    background-color: {surface_color};
-                    border: 1px solid {border_color};
-                    border-left-width: 4px;
-                    border-radius: 6px;
-                    padding: 12px 16px;
-                    margin: 16px 0;
-                }}
-                .callout-header {{
-                    font-weight: 700;
-                    font-size: 0.9em;
-                    text-transform: uppercase;
-                    letter-spacing: 0.04em;
-                    margin-bottom: 6px;
-                }}
-                .callout-note {{ border-left-color: #3b82f6; }}
-                .callout-note .callout-header {{ color: #3b82f6; }}
-                .callout-example {{ border-left-color: #10b981; }}
-                .callout-example .callout-header {{ color: #10b981; }}
-                .callout-rule {{ border-left-color: #a855f7; }}
-                .callout-rule .callout-header {{ color: #a855f7; }}
-                .callout-warning {{ border-left-color: #f59e0b; }}
-                .callout-warning .callout-header {{ color: #f59e0b; }}
-
-                /* Tables */
-                .table-wrapper {{
-                    margin: 18px 0;
-                    overflow-x: auto;
-                    border: 1px solid {border_color};
-                    border-radius: 6px;
-                }}
-                .table-caption {{
-                    background-color: {th_bg};
-                    padding: 8px 14px;
-                    font-weight: 700;
-                    font-size: 0.95em;
-                    border-bottom: 1px solid {border_color};
-                }}
-                table {{
-                    border-collapse: collapse;
-                    width: 100%;
-                    font-size: 0.94em;
-                }}
-                th, td {{
-                    border: 1px solid {border_color};
-                    padding: 8px 12px;
-                    text-align: left;
-                }}
-                .table-wrapper table th, .table-wrapper table td {{
-                    border-left: none;
-                    border-right: 1px solid {border_color};
-                    border-bottom: 1px solid {border_color};
-                }}
-                th {{
-                    background-color: {th_bg};
-                    font-weight: 600;
-                }}
-                th.row-header {{
-                    background-color: {row_th_bg};
-                    font-weight: 600;
-                    width: 1%;
-                    white-space: nowrap;
-                }}
-                tr:nth-child(even) td {{
-                    background-color: {surface_color};
-                }}
-
-                img {{
-                    max-width: 100%;
-                    height: auto;
-                    border-radius: 6px;
-                    box-shadow: 0 4px 10px rgba(0,0,0,0.12);
-                    margin: 10px 0;
-                }}
-                blockquote {{
-                    margin: 0 0 16px 0;
-                    padding: 8px 16px;
-                    color: {muted_color};
-                    border-left: 4px solid {border_color};
-                    background: {surface_color};
-                    border-radius: 0 6px 6px 0;
-                }}
-                code {{
-                    background-color: {code_bg};
-                    padding: 0.2em 0.4em;
-                    border-radius: 4px;
-                    font-family: "JetBrains Mono", "Consolas", monospace;
-                    font-size: 0.9em;
-                }}
-                pre code {{
-                    display: block;
-                    padding: 12px;
-                    overflow-x: auto;
-                }}
-            </style>
-        </head>
-        <body>
-            {body_html}
-        </body>
-        </html>
-        """
-
-        images_dir = self._ensure_image_dir()
+        full_html = self.backend.render_notes_html(markdown_text, is_dark_mode=self.is_dark_mode)
+        images_dir = str(self.backend.projects.get_images_dir())
         base_url = QUrl.fromLocalFile(images_dir + os.sep)
         self.preview.setHtml(full_html, base_url)
 
-    def _expand_inline_macros(self, text: str) -> str:
-        text = FONT_MACRO_RE.sub(
-            lambda m: f'<span class="conlang-script">{html.escape(m.group(1))}</span>', text
-        )
-        text = IPA_MACRO_RE.sub(lambda m: f'<span class="ipa-badge">{html.escape(m.group(1))}</span>', text)
-        text = SC_MACRO_RE.sub(lambda m: f'<span class="sc">{html.escape(m.group(1).lower())}</span>', text)
-        def _format_rule(match):
-            raw = html.escape(match.group(1).strip())
-            raw = raw.replace("-&gt;", "→").replace("&gt;", "→")
-            return f'<span class="sound-rule">{raw}</span>'
-
-        text = RULE_MACRO_RE.sub(_format_rule, text)
-        return text
-
-    def _expand_gloss_blocks(self, text: str) -> str:
-        """
-        Transforms:
-        ::: gloss Optional Title
-        conlang line
-        morpheme-break line
-        GLOSS.TAG line
-        "Free translation"
-        :::
-        into an aligned flexbox interlinear gloss card.
-        """
-        def _format_gloss_tags(token: str) -> str:
-            escaped = html.escape(token)
-            return GRAMMAR_TAG_RE.sub(
-                lambda m: f'<span class="sc">{m.group(1).lower()}</span>',
-                escaped
-            )
-
-        def _replace(match):
-            title = (match.group(1) or "").strip()
-            body = match.group(2).strip()
-            raw_lines = [ln.strip() for ln in body.splitlines() if ln.strip()]
-            if not raw_lines:
-                return ""
-
-            translation = ""
-            if len(raw_lines) >= 2 and (
-                raw_lines[-1].startswith(('"', "'", "“", "‘"))
-                or raw_lines[-1].endswith(('"', "'", "”", "’"))
-            ):
-                translation = raw_lines.pop()
-
-            tokenized_rows = [ln.split() for ln in raw_lines]
-            max_cols = max((len(r) for r in tokenized_rows), default=0)
-
-            units_html = []
-            for col_idx in range(max_cols):
-                col_cells = []
-                for row_idx, row_tokens in enumerate(tokenized_rows):
-                    tok = row_tokens[col_idx] if col_idx < len(row_tokens) else ""
-                    if row_idx == 0:
-                        cell_txt = self._expand_inline_macros(tok)
-                        col_cells.append(f'<span class="gloss-line-0">{cell_txt}</span>')
-                    elif row_idx == len(tokenized_rows) - 1:
-                        col_cells.append(f'<span class="gloss-line-tags">{_format_gloss_tags(tok)}</span>')
-                    else:
-                        col_cells.append(f'<span class="gloss-line-extra">{html.escape(tok)}</span>')
-
-                units_html.append(f'<div class="gloss-unit">{"".join(col_cells)}</div>')
-
-            title_html = f'<div class="gloss-title">{html.escape(title)}</div>' if title else ""
-            trans_html = (
-                f'<div class="gloss-translation">{html.escape(translation)}</div>'
-                if translation else ""
-            )
-
-            return (
-                f'\n<div class="gloss-card">'
-                f'{title_html}'
-                f'<div class="gloss-units">{"".join(units_html)}</div>'
-                f'{trans_html}'
-                f'</div>\n'
-            )
-
-        return GLOSS_BLOCK_RE.sub(_replace, text)
-
-    def _expand_callout_blocks(self, text: str) -> str:
-        default_titles = {
-            "note": "Note",
-            "example": "Example",
-            "rule": "Grammar / Sound Rule",
-            "warning": "Irregularity / Exception",
-        }
-
-        def _replace(match):
-            kind = match.group(1).lower()
-            custom_title = (match.group(2) or "").strip()
-            body_md = match.group(3).strip()
-
-            header = html.escape(custom_title) if custom_title else default_titles.get(kind, "Note")
-            inner_expanded = self._expand_inline_macros(body_md)
-            inner_html = markdown.markdown(
-                inner_expanded,
-                extensions=['tables', 'sane_lists', 'fenced_code', 'nl2br']
-            )
-            return (
-                f'\n<div class="callout callout-{kind}">'
-                f'<div class="callout-header">{header}</div>'
-                f'<div class="callout-body">{inner_html}</div>'
-                f'</div>\n'
-            )
-
-        return CALLOUT_BLOCK_RE.sub(_replace, text)
-
-    def _expand_table_macros(self, text: str) -> str:
-        def replace(match):
-            name = match.group(1).strip()
-            table = self.main_app.grammar_data.get('tables', {}).get(name)
-            if not table:
-                return f'*[Missing table: {html.escape(name)}]*'
-            return self._table_to_html(table, name)
-
-        return TABLE_MACRO_RE.sub(replace, text)
-
-    def _table_to_html(self, table: dict, name: str) -> str:
-        col_headers = table.get('col_headers', [])
-        row_headers = table.get('row_headers', [])
-        data = table.get('data', [])
-
-        ths = []
-        if row_headers:
-            ths.append('<th class="row-header"></th>')
-        for ch in col_headers:
-            ths.append(f'<th>{ self._expand_inline_macros(html.escape(str(ch))) }</th>')
-
-        rows_html = []
-        for r_idx, row in enumerate(data):
-            cells = []
-            if row_headers:
-                r_label = str(row_headers[r_idx]) if r_idx < len(row_headers) else ""
-                cells.append(f'<th scope="row" class="row-header">{self._expand_inline_macros(html.escape(r_label))}</th>')
-            for cell in row:
-                clean = str(cell).replace('\n', '<br>')
-                cells.append(f'<td>{self._expand_inline_macros(clean)}</td>')
-            rows_html.append(f'<tr>{"".join(cells)}</tr>')
-
-        return (
-            f'\n<div class="table-wrapper">'
-            f'<div class="table-caption">{html.escape(name)}</div>'
-            f'<table>'
-            f'<thead><tr>{"".join(ths)}</tr></thead>'
-            f'<tbody>{"".join(rows_html)}</tbody>'
-            f'</table>'
-            f'</div>\n'
-        )
-
-    @staticmethod
-    def _table_to_markdown(table, name):
-        """Used when exporting a Grammar Table to an external .md file."""
-        col_headers = table.get('col_headers', [])
-        row_headers = table.get('row_headers', [])
-        data = table.get('data', [])
-
-        header_row = ([""] + list(col_headers)) if row_headers else list(col_headers)
-
-        lines = [f"### {name}", ""]
-        lines.append("| " + " | ".join(header_row) + " |")
-        lines.append("| " + " | ".join(["---"] * len(header_row)) + " |")
-
-        for r_idx, row in enumerate(data):
-            if row_headers:
-                label = str(row_headers[r_idx]) if r_idx < len(row_headers) else ""
-                row_label = [label]
-            else:
-                row_label = []
-
-            clean_row = [str(c).replace('\n', ' ') for c in row]
-            cells = row_label + clean_row
-            lines.append("| " + " | ".join(cells) + " |")
-
-        return "\n".join(lines) + "\n\n"
+    # --- Editor Insertion Helpers ---
 
     def _wrap_selection(self, prefix, suffix=None):
         suffix = suffix if suffix is not None else prefix
         cursor = self.editor.textCursor()
 
         if cursor.hasSelection():
-            text = cursor.selectedText().replace('\u2029', '\n')
+            text = cursor.selectedText().replace("\u2029", "\n")
             cursor.insertText(f"{prefix}{text}{suffix}")
         else:
             pos = cursor.position()
@@ -1179,35 +885,15 @@ class NotesTab(QWidget):
         self.editor.setFocus()
 
     def _insert_gloss_template(self):
-        template = (
-            "\n::: gloss Example Clause\n"
-            "word1 word2\n"
-            "stem1-affix stem2\n"
-            "1SG.NOM verb.PST\n"
-            "\"Free translation here.\"\n"
-            ":::\n"
-        )
-        self.editor.insertPlainText(template)
+        self.editor.insertPlainText(build_gloss_block_template())
         self.editor.setFocus()
 
     def _insert_callout(self, kind: str):
-        titles = {
-            "note": "Usage Note",
-            "example": "Corpus Example",
-            "rule": "Phonological Shift",
-            "warning": "Irregular Form",
-        }
-        template = (
-            f"\n::: {kind} {titles.get(kind, 'Note')}\n"
-            f"Write your {kind} details here...\n"
-            f":::\n"
-        )
-        self.editor.insertPlainText(template)
+        self.editor.insertPlainText(build_callout_template(kind))
         self.editor.setFocus()
 
     def _toggle_bullet_list(self):
         cursor = self.editor.textCursor()
-
         if not cursor.hasSelection():
             cursor.movePosition(QTextCursor.MoveOperation.StartOfLine)
             cursor.insertText("- ")
@@ -1228,12 +914,10 @@ class NotesTab(QWidget):
 
         edit_cursor = QTextCursor(doc)
         edit_cursor.beginEditBlock()
-
         for b in blocks:
             line_cursor = QTextCursor(b)
             line_cursor.movePosition(QTextCursor.MoveOperation.StartOfLine)
             line_cursor.insertText("- ")
-
         edit_cursor.endEditBlock()
         self.editor.setFocus()
 
@@ -1248,9 +932,7 @@ class NotesTab(QWidget):
             return
 
         button_pos = self.ipa_btn.mapToGlobal(QPoint(0, 0))
-        popup_x = button_pos.x()
-        popup_y = button_pos.y() + self.ipa_btn.height()
-        self.ipa_picker.move(popup_x, popup_y)
+        self.ipa_picker.move(button_pos.x(), button_pos.y() + self.ipa_btn.height())
         self.ipa_picker.show()
 
     def _insert_ipa_character(self, character):
@@ -1265,36 +947,7 @@ class NotesTab(QWidget):
                 btn_rect = QRect(btn_pos, self.ipa_btn.size())
                 if not btn_rect.contains(click_pos):
                     self.ipa_picker.hide()
-
         return super().eventFilter(obj, event)
-
-    def _ensure_image_dir(self):
-        if sys.platform == "win32":
-            path = self.main_app.path.split('\\')
-        else:
-            path = self.main_app.path.split('/')
-
-        for _ in range(2):
-            try:
-                path.remove('src')
-            except ValueError:
-                pass
-
-        dest_dir = os.path.join('/'.join(path), "assets", "imported_images")
-        os.makedirs(dest_dir, exist_ok=True)
-        return dest_dir
-
-    @staticmethod
-    def _unique_filename(directory, filename):
-        name, ext = os.path.splitext(filename)
-        candidate = filename
-        counter = 1
-
-        while os.path.exists(os.path.join(directory, candidate)):
-            candidate = f"{name}_{counter}{ext}"
-            counter += 1
-
-        return candidate
 
     def _insert_image(self):
         file_path, _ = QFileDialog.getOpenFileName(
@@ -1303,21 +956,17 @@ class NotesTab(QWidget):
         if not file_path:
             return
 
-        dest_dir = self._ensure_image_dir()
-        dest_name = self._unique_filename(dest_dir, os.path.basename(file_path))
-        shutil.copy2(file_path, os.path.join(dest_dir, dest_name))
-
+        dest_name = self.backend.projects.import_image(file_path)
+        default_alt = os.path.splitext(dest_name)[0]
         alt_text, ok = QInputDialog.getText(
-            self, "Image Alt Text", "Enter a short description:",
-            text=os.path.splitext(dest_name)[0]
+            self, "Image Alt Text", "Enter a short description:", text=default_alt
         )
         if not ok or not alt_text.strip():
-            alt_text = os.path.splitext(dest_name)[0]
+            alt_text = default_alt
 
         self.editor.insertPlainText(f"![{alt_text}]({dest_name})")
 
     def handle_clipboard_image(self, mime_data):
-        """Called by GrammarEditor.insertFromMimeData on image paste."""
         image = mime_data.imageData()
         qimage = image if isinstance(image, QImage) else QImage(image)
         if qimage is None or qimage.isNull():
@@ -1327,22 +976,24 @@ class NotesTab(QWidget):
         if not ok or not name.strip():
             return
 
-        safe_name = re.sub(r'[^A-Za-z0-9_\-]+', '_', name.strip())
-        dest_dir = self._ensure_image_dir()
-        filename = self._unique_filename(dest_dir, f"{safe_name}.png")
-        qimage.save(os.path.join(dest_dir, filename), "PNG")
+        buf = QBuffer()
+        buf.open(QIODevice.OpenModeFlag.WriteOnly)
+        qimage.save(buf, "PNG")
+        png_bytes = bytes(buf.data())
+        buf.close()
 
-        self.editor.insertPlainText(f"![{safe_name}]({filename})")
+        filename = self.backend.projects.save_image_bytes(name.strip(), png_bytes, ext=".png")
+        alt = os.path.splitext(filename)[0]
+        self.editor.insertPlainText(f"![{alt}]({filename})")
 
     def _open_gloss_dialog(self):
         dialog = GlossDialog(self)
         if dialog.exec() == QDialog.DialogCode.Accepted:
             gloss_text = dialog.get_markdown().strip()
-            formatted_gloss = f"\n::: gloss\n{gloss_text}\n:::\n"
-            self.editor.insertPlainText(formatted_gloss)
+            self.editor.insertPlainText(f"\n::: gloss\n{gloss_text}\n:::\n")
 
     def _insert_table_macro(self):
-        table_names = sorted(self.main_app.grammar_data.get('tables', {}).keys())
+        table_names = self.backend.grammar.list_tables()
         if not table_names:
             QMessageBox.information(self, "No Tables", "Create a grammar table first.")
             return
@@ -1351,10 +1002,76 @@ class NotesTab(QWidget):
         if ok and name:
             self.editor.insertPlainText(f"{{{{table:{name}}}}}")
 
+    def _insert_word_macro(self):
+        entries = self.backend.filter_dictionary()
+        if not entries:
+            QMessageBox.information(self, "Empty Dictionary", "Add words to your dictionary first.")
+            return
+        picker = WordPickerDialog(
+            entries,
+            title="Cite Dictionary Word",
+            prompt="Choose a word to cite in your chapter ({{w:word}}):",
+            parent=self,
+        )
+        if picker.exec() and picker.selected_word:
+            self.editor.insertPlainText(f"{{{{w:{picker.selected_word['conlang']}}}}}")
+            self.editor.setFocus()
+
+    def _export_chapter_html(self):
+        if self.current_section_index is None:
+            return
+        section = self.backend.grammar.get_section(self.current_section_index)
+        title = section["title"] if section else "chapter"
+        file_path, _ = QFileDialog.getSaveFileName(self, "Export Chapter as HTML", f"{title}.html", "HTML Files (*.html)")
+        if not file_path:
+            return
+        try:
+            html_doc = self.backend.render_notes_html(self.editor.toPlainText(), is_dark_mode=self.is_dark_mode)
+            Path(file_path).write_text(html_doc, encoding="utf-8")
+            if hasattr(self.main_app, "show_status"):
+                self.main_app.show_status(f"Exported chapter '{title}' to HTML.")
+        except OSError as e:
+            QMessageBox.critical(self, "Export Error", f"Could not save HTML:\n{e}")
+
+    def _export_chapter_markdown(self):
+        if self.current_section_index is None:
+            return
+        section = self.backend.grammar.get_section(self.current_section_index)
+        title = section["title"] if section else "chapter"
+        file_path, _ = QFileDialog.getSaveFileName(self, "Export Chapter as Markdown", f"{title}.md", "Markdown Files (*.md)")
+        if not file_path:
+            return
+        try:
+            Path(file_path).write_text(self.editor.toPlainText(), encoding="utf-8")
+            if hasattr(self.main_app, "show_status"):
+                self.main_app.show_status(f"Exported chapter '{title}' to Markdown.")
+        except OSError as e:
+            QMessageBox.critical(self, "Export Error", f"Could not save Markdown:\n{e}")
+
+    def _export_chapter_pdf(self):
+        if self.current_section_index is None:
+            return
+        section = self.backend.grammar.get_section(self.current_section_index)
+        title = section["title"] if section else "chapter"
+        file_path, _ = QFileDialog.getSaveFileName(self, "Export Chapter as PDF", f"{title}.pdf", "PDF Files (*.pdf)")
+        if not file_path:
+            return
+        try:
+            self.preview.page().printToPdf(file_path)
+            if hasattr(self.main_app, "show_status"):
+                self.main_app.show_status(f"Exporting chapter '{title}' to PDF...")
+        except Exception as e:
+            QMessageBox.critical(self, "PDF Export Error", f"Could not export PDF:\n{e}")
+
+    def _export_full_reference(self):
+        if hasattr(self.main_app, "export_language_reference"):
+            self.main_app.export_language_reference()
+
+    # --- Grammar Tables ---
+
     def update_grammar_table_listbox(self):
         self.table_listbox.clear()
-        for table_name in sorted(self.main_app.grammar_data['tables'].keys()):
-            # noinspection PyTypeChecker
+        for table_name in self.backend.grammar.list_tables():
             self.table_listbox.addItem(table_name)
 
     def load_table_into_editor(self):
@@ -1370,9 +1087,8 @@ class NotesTab(QWidget):
             return
 
         table_name = selected_items[0].text()
-        table_data = self.main_app.grammar_data['tables'].get(table_name)
-
-        if not table_data or not isinstance(table_data, dict):
+        table_data = self.backend.grammar.get_table(table_name)
+        if not table_data:
             self._loading_table = False
             return
 
@@ -1385,22 +1101,19 @@ class NotesTab(QWidget):
 
         self.table_editor.setRowCount(num_rows)
         self.table_editor.setColumnCount(num_cols)
-
         self.table_editor.setVerticalHeaderLabels(row_headers)
         self.table_editor.setHorizontalHeaderLabels(col_headers)
 
         for r_idx, row in enumerate(data):
-            if len(row) != num_cols:
-                row.extend([""] * (num_cols - len(row)))
-            for c_idx, cell_content in enumerate(row):
+            padded = list(row) + [""] * max(0, num_cols - len(row))
+            for c_idx, cell_content in enumerate(padded):
                 self.table_editor.setItem(r_idx, c_idx, QTableWidgetItem(str(cell_content)))
 
         self._loading_table = False
 
     def _on_table_item_changed(self, _item):
-        if self._loading_table:
-            return
-        self.table_autosave_timer.start()
+        if not self._loading_table:
+            self.table_autosave_timer.start()
 
     def _autosave_current_table(self):
         if self.table_listbox.selectedItems():
@@ -1414,7 +1127,6 @@ class NotesTab(QWidget):
             return
 
         table_name = selected_items[0].text()
-
         num_rows = self.table_editor.rowCount()
         num_cols = self.table_editor.columnCount()
 
@@ -1423,40 +1135,29 @@ class NotesTab(QWidget):
         new_col_headers = []
 
         for r in range(num_rows):
-            row_data = []
             header_item = self.table_editor.verticalHeaderItem(r)
             new_row_headers.append(header_item.text() if header_item else str(r + 1))
-
+            row_data = []
             for c in range(num_cols):
                 item = self.table_editor.item(r, c)
                 row_data.append(item.text() if item and item.text() is not None else "")
-
             new_data.append(row_data)
 
         for c in range(num_cols):
             header_item = self.table_editor.horizontalHeaderItem(c)
             new_col_headers.append(header_item.text() if header_item else f"Col {c + 1}")
 
-        table_object = {
-            "data": new_data,
-            "row_headers": new_row_headers,
-            "col_headers": new_col_headers
-        }
-
-        self.main_app.grammar_data['tables'][table_name] = table_object
-        self.main_app.save_grammar()
-
+        self.backend.grammar.save_table(table_name, new_data, new_row_headers, new_col_headers)
         if self.current_section_index is not None:
             self._update_preview(self.editor.toPlainText())
 
     def create_grammar_table(self):
         table_name, ok = QInputDialog.getText(self, "Create Table", "Enter a name for the new table:")
-        if not ok or not table_name or table_name.strip() == "":
+        if not ok or not table_name.strip():
             return
 
         table_name = table_name.strip()
-        existing_tables = [self.table_listbox.item(i).text() for i in range(self.table_listbox.count())]
-        if table_name in existing_tables:
+        if self.backend.grammar.get_table(table_name) is not None:
             QMessageBox.warning(self, "Duplicate", f"A table named '{table_name}' already exists.")
             return
 
@@ -1468,19 +1169,7 @@ class NotesTab(QWidget):
         if not ok_c:
             return
 
-        default_data = [["" for _ in range(num_cols)] for _ in range(num_rows)]
-        default_row_headers = [str(i + 1) for i in range(num_rows)]
-        default_col_headers = [f"Header {i + 1}" for i in range(num_cols)]
-
-        new_table = {
-            "data": default_data,
-            "row_headers": default_row_headers,
-            "col_headers": default_col_headers
-        }
-
-        self.main_app.grammar_data['tables'][table_name] = new_table
-        self.main_app.save_grammar()
-
+        self.backend.grammar.create_table(table_name, num_rows, num_cols)
         self.update_grammar_table_listbox()
 
         items = self.table_listbox.findItems(table_name, Qt.MatchFlag.MatchExactly)
@@ -1499,64 +1188,121 @@ class NotesTab(QWidget):
             "Confirm Delete",
             f"Are you sure you want to delete the table '{table_name}'?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No
+            QMessageBox.StandardButton.No,
         )
-
         if reply == QMessageBox.StandardButton.Yes:
-            del self.main_app.grammar_data['tables'][table_name]
-            self.main_app.save_grammar()
+            self.backend.grammar.delete_table(table_name)
             self.update_grammar_table_listbox()
             self.table_editor.clear()
             self.table_editor.setRowCount(0)
             self.table_editor.setColumnCount(0)
 
+    def rename_grammar_table(self):
+        selected_items = self.table_listbox.selectedItems()
+        if not selected_items:
+            QMessageBox.warning(self, "No Table Selected", "Please select a table to rename.")
+            return
+        old_name = selected_items[0].text()
+        new_name, ok = QInputDialog.getText(self, "Rename Table", "New table name:", text=old_name)
+        if not ok or not new_name.strip():
+            return
+        try:
+            final_name = self.backend.grammar.rename_table(old_name, new_name)
+        except (ValueError, KeyError) as e:
+            QMessageBox.warning(self, "Rename Error", str(e))
+            return
+        self.update_grammar_table_listbox()
+        items = self.table_listbox.findItems(final_name, Qt.MatchFlag.MatchExactly)
+        if items:
+            self.table_listbox.setCurrentItem(items[0])
+        if self.current_section_index is not None:
+            # Reload current chapter content in case {{table:...}} macros were updated
+            self._on_section_selected(self.current_section_index)
+
+    def duplicate_grammar_table(self):
+        selected_items = self.table_listbox.selectedItems()
+        if not selected_items:
+            QMessageBox.warning(self, "No Table Selected", "Please select a table to duplicate.")
+            return
+        source_name = selected_items[0].text()
+        try:
+            copy_name = self.backend.grammar.duplicate_table(source_name)
+        except KeyError as e:
+            QMessageBox.warning(self, "Duplicate Error", str(e))
+            return
+        self.update_grammar_table_listbox()
+        items = self.table_listbox.findItems(copy_name, Qt.MatchFlag.MatchExactly)
+        if items:
+            self.table_listbox.setCurrentItem(items[0])
+
+    def _apply_table_font(self, checked: bool | None = None):
+        use_custom = self.table_custom_font_chk.isChecked() if checked is None else checked
+        if use_custom and self.main_app.custom_qfont:
+            self.table_editor.setFont(self.main_app.custom_qfont)
+        else:
+            self.table_editor.setFont(QApplication.font())
+
     def add_table_row(self):
         current_row = self.table_editor.currentRow()
         if current_row == -1:
             current_row = self.table_editor.rowCount()
-
+        # Preserve existing custom vertical headers across insertion
+        old_headers = [
+            (self.table_editor.verticalHeaderItem(r).text() if self.table_editor.verticalHeaderItem(r) else str(r + 1))
+            for r in range(self.table_editor.rowCount())
+        ]
         self.table_editor.insertRow(current_row)
-        new_header = QTableWidgetItem(str(current_row + 1))
-        self.table_editor.setVerticalHeaderItem(current_row, new_header)
-
-        for r in range(current_row + 1, self.table_editor.rowCount()):
-            self.table_editor.setVerticalHeaderItem(r, QTableWidgetItem(str(r + 1)))
-
+        old_headers.insert(current_row, f"Row {current_row + 1}")
+        self.table_editor.setVerticalHeaderLabels(old_headers)
         self.table_autosave_timer.start()
 
     def remove_table_row(self):
         current_row = self.table_editor.currentRow()
         if current_row != -1:
+            old_headers = [
+                (self.table_editor.verticalHeaderItem(r).text() if self.table_editor.verticalHeaderItem(r) else str(r + 1))
+                for r in range(self.table_editor.rowCount())
+            ]
             self.table_editor.removeRow(current_row)
-            for r in range(current_row, self.table_editor.rowCount()):
-                self.table_editor.setVerticalHeaderItem(r, QTableWidgetItem(str(r + 1)))
+            del old_headers[current_row]
+            self.table_editor.setVerticalHeaderLabels(old_headers)
             self.table_autosave_timer.start()
 
     def add_table_column(self):
         current_col = self.table_editor.currentColumn()
         if current_col == -1:
             current_col = self.table_editor.columnCount()
-
+        old_headers = [
+            (
+                self.table_editor.horizontalHeaderItem(c).text()
+                if self.table_editor.horizontalHeaderItem(c)
+                else f"Header {c + 1}"
+            )
+            for c in range(self.table_editor.columnCount())
+        ]
         self.table_editor.insertColumn(current_col)
-        new_header = QTableWidgetItem(f"Header {current_col + 1}")
-        self.table_editor.setHorizontalHeaderItem(current_col, new_header)
-
-        for c in range(current_col + 1, self.table_editor.columnCount()):
-            self.table_editor.setHorizontalHeaderItem(c, QTableWidgetItem(f"Header {c + 1}"))
-
+        old_headers.insert(current_col, f"Header {current_col + 1}")
+        self.table_editor.setHorizontalHeaderLabels(old_headers)
         self.table_autosave_timer.start()
 
     def remove_table_column(self):
         current_col = self.table_editor.currentColumn()
         if current_col != -1:
+            old_headers = [
+                (
+                    self.table_editor.horizontalHeaderItem(c).text()
+                    if self.table_editor.horizontalHeaderItem(c)
+                    else f"Header {c + 1}"
+                )
+                for c in range(self.table_editor.columnCount())
+            ]
             self.table_editor.removeColumn(current_col)
-            for c in range(current_col, self.table_editor.columnCount()):
-                self.table_editor.setHorizontalHeaderItem(c, QTableWidgetItem(f"Header {c + 1}"))
+            del old_headers[current_col]
+            self.table_editor.setHorizontalHeaderLabels(old_headers)
             self.table_autosave_timer.start()
 
     def edit_table_header(self, logical_index):
         sender = self.sender()
-
         if sender == self.table_editor.horizontalHeader():
             header_item = self.table_editor.horizontalHeaderItem(logical_index)
             old_text = header_item.text() if header_item else f"Header {logical_index + 1}"
@@ -1564,7 +1310,6 @@ class NotesTab(QWidget):
             if ok and new_text:
                 self.table_editor.setHorizontalHeaderItem(logical_index, QTableWidgetItem(new_text))
                 self.table_autosave_timer.start()
-
         elif sender == self.table_editor.verticalHeader():
             header_item = self.table_editor.verticalHeaderItem(logical_index)
             old_text = header_item.text() if header_item else str(logical_index + 1)
@@ -1580,33 +1325,15 @@ class NotesTab(QWidget):
             return
 
         table_name = selected_items[0].text()
-        table_data = self.main_app.grammar_data['tables'].get(table_name)
-        if not table_data:
-            return
-
         file_path, _ = QFileDialog.getSaveFileName(
             self, "Export Table", f"{table_name}.csv", "CSV Files (*.csv);;Markdown Files (*.md)"
         )
         if not file_path:
             return
 
-        row_headers = table_data.get("row_headers", [])
-        col_headers = table_data.get("col_headers", [])
-        data = table_data.get("data", [])
-
         try:
-            if file_path.lower().endswith(".md"):
-                with open(file_path, "w", encoding="utf-8") as f:
-                    f.write(self._table_to_markdown(table_data, table_name))
-            else:
-                with open(file_path, "w", newline="", encoding="utf-8") as f:
-                    writer = csv.writer(f)
-                    header_row = ([""] + list(col_headers)) if row_headers else list(col_headers)
-                    writer.writerow(header_row)
-                    for r_idx, row in enumerate(data):
-                        row_label = [row_headers[r_idx]] if row_headers and r_idx < len(row_headers) else []
-                        writer.writerow(row_label + row)
-        except OSError as e:
+            self.backend.grammar.export_table(table_name, file_path)
+        except (OSError, KeyError) as e:
             QMessageBox.critical(self, "Export Failed", f"Could not write file: {e}")
             return
 
@@ -1624,42 +1351,13 @@ class NotesTab(QWidget):
             return
 
         try:
-            with open(file_path, newline="", encoding="utf-8") as f:
-                rows = list(csv.reader(f))
+            self.backend.grammar.import_table_csv(table_name, file_path)
+        except ValueError as e:
+            QMessageBox.warning(self, "Empty File", str(e))
+            return
         except OSError as e:
             QMessageBox.critical(self, "Import Failed", f"Could not read file: {e}")
             return
-
-        if not rows:
-            QMessageBox.warning(self, "Empty File", "The selected CSV file is empty.")
-            return
-
-        has_row_headers = bool(rows[0]) and rows[0][0] == ""
-        col_headers = rows[0][1:] if has_row_headers else rows[0]
-
-        new_row_headers = []
-        new_data = []
-        for row in rows[1:]:
-            if not row:
-                continue
-            if has_row_headers:
-                new_row_headers.append(row[0])
-                new_data.append(row[1:])
-            else:
-                new_row_headers.append(str(len(new_data) + 1))
-                new_data.append(row)
-
-        num_cols = len(col_headers)
-        for row in new_data:
-            if len(row) < num_cols:
-                row.extend([""] * (num_cols - len(row)))
-
-        self.main_app.grammar_data['tables'][table_name] = {
-            "data": new_data,
-            "row_headers": new_row_headers,
-            "col_headers": col_headers
-        }
-        self.main_app.save_grammar()
 
         items = self.table_listbox.findItems(table_name, Qt.MatchFlag.MatchExactly)
         if items:
@@ -1686,10 +1384,8 @@ class NotesTab(QWidget):
         self.is_dark_mode = is_dark_mode
         if hasattr(self, "highlighter"):
             self.highlighter.set_theme(is_dark_mode)
-
         if self.current_section_index is not None:
-            text = self.editor.toPlainText()
-            self._update_preview(text)
+            self._update_preview(self.editor.toPlainText())
 
     def _show_syntax_help(self):
         dialog = QDialog(self)
@@ -1699,42 +1395,10 @@ class NotesTab(QWidget):
 
         browser = QTextBrowser()
         browser.setOpenExternalLinks(True)
-
-        help_html = """
-        <h2 style="margin-bottom: 4px;">ConlangMark Reference Guide</h2>
-        <hr>
-        <p><b>Standard Markdown:</b> <code># H1</code>, <code>## H2</code>, <code>**bold**</code>,
-        <code>*italic*</code>, <code>- bullet list</code>, <code>&gt; blockquote</code></p>
-
-        <h3>Inline Linguistic Macros</h3>
-        <ul>
-            <li><b>Conlang Script:</b> <code>{{f:text}}</code> — Renders text in your custom conlang font.</li>
-            <li><b>IPA Transcription:</b> <code>{{ipa:/kaltxɪ/}}</code> — Styled phonetic badge with IPA font stack.</li>
-            <li><b>Small Caps Tag:</b> <code>{{sc:erg}}</code> — Renders grammatical labels in small caps.</li>
-            <li><b>Sound Change Rule:</b> <code>{{rule:a &gt; e / _ i}}</code> — Formats phonological shift rules.</li>
-            <li><b>Embed Grammar Table:</b> <code>{{table:TableName}}</code> — Live-embeds a table from below.</li>
-        </ul>
-
-        <h3>Auto-Aligned Interlinear Glosses</h3>
-        <pre style="padding:8px; border-radius:4px;">::: gloss Example Clause
-kaltxì ma frapo
-kaltxì ma fra-po
-hello VOC all-person
-"Hello, everyone!"
-:::</pre>
-        <p><i>Words align automatically column-by-column, and uppercase tags like <code>VOC</code>, <code>1SG</code>, or <code>NOM</code> render in small caps.</i></p>
-
-        <h3>Callout Boxes</h3>
-        <pre style="padding:8px; border-radius:4px;">::: note Historical Note
-Final vowels were dropped in unstressed syllables.
-:::</pre>
-        <p><i>Supported types: <code>::: note</code>, <code>::: example</code>, <code>::: rule</code>, <code>::: warning</code>.</i></p>
-        """
-        browser.setHtml(help_html)
+        browser.setHtml(CONLANGMARK_SYNTAX_HELP_HTML)
         layout.addWidget(browser)
 
         close_btn = QPushButton("Close Guide")
         close_btn.clicked.connect(dialog.accept)
         layout.addWidget(close_btn)
-
         dialog.exec()

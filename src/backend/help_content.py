@@ -1,20 +1,13 @@
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QTextEdit
+"""Shared help text, ConlangMark syntax reference, and support links."""
 
+SUPPORT_LINKS = {
+    "feature_request": "https://forms.gle/y6wGKhbLVQ2SP1Bo6",
+    "bug_report": "https://forms.gle/sepe4PwjWyoKszB66",
+    "kofi": "https://ko-fi.com/mastercheese129",
+    "kozuka_help": "https://kozuka.kmwc.org/help.html",
+}
 
-class HelpTab(QWidget):
-    def __init__(self, main_app):
-        super().__init__()
-        self.main_app = main_app
-
-        layout = QVBoxLayout(self)
-        help_text_widget = QTextEdit()
-        help_text_widget.setReadOnly(True)
-        layout.addWidget(help_text_widget)
-
-        help_text_widget.setText(help_text)
-
-
-help_text = """Welcome to Conlang Dictionary!
+HELP_TEXT = """Welcome to Conlang Dictionary!
 
 This application helps you create, manage, and explore your constructed language. Here's a quick guide to its features.
 
@@ -136,3 +129,98 @@ This tab allows you to define the specific letters of your conlang, set their de
 * Database Storage: Your dictionary, tags, grammar rules, tables, and word generator presets are automatically managed and saved to a local SQLite database file named "project.db" within your project's folder. (Note: Old JSON projects are automatically migrated to this database upon opening if updating from an older version).
 * Dictionary & Tags: Changes to your dictionary entries and tags are saved to the database immediately.
 * Grammar: Chapters and tables are automatically saved shortly after you stop typing or modifying them. You can also use the manual save buttons."""
+
+CONLANGMARK_SYNTAX_HELP_HTML = """
+<h2 style="margin-bottom: 4px;">ConlangMark Reference Guide</h2>
+<hr>
+<p><b>Standard Markdown:</b> <code># H1</code>, <code>## H2</code>, <code>**bold**</code>,
+<code>*italic*</code>, <code>- bullet list</code>, <code>&gt; blockquote</code></p>
+
+<h3>Inline Linguistic Macros</h3>
+<ul>
+    <li><b>Conlang Script:</b> <code>{{f:text}}</code> — Renders text in your custom conlang font.</li>
+    <li><b>IPA Transcription:</b> <code>{{ipa:/kaltxɪ/}}</code> — Styled phonetic badge with IPA font stack.</li>
+    <li><b>Small Caps Tag:</b> <code>{{sc:erg}}</code> — Renders grammatical labels in small caps.</li>
+    <li><b>Sound Change Rule:</b> <code>{{rule:a &gt; e / _ i}}</code> — Formats phonological shift rules.</li>
+    <li><b>Dictionary Word Citation:</b> <code>{{w:kaltxì}}</code> — Embeds a live dictionary word with its IPA, POS, and English gloss.</li>
+    <li><b>Embed Grammar Table:</b> <code>{{table:TableName}}</code> — Live-embeds a table from below.</li>
+</ul>
+
+<h3>Auto-Aligned Interlinear Glosses</h3>
+<pre style="padding:8px; border-radius:4px;">::: gloss Example Clause
+kaltxì ma frapo
+kaltxì ma fra-po
+hello VOC all-person
+"Hello, everyone!"
+:::</pre>
+<p><i>Words align automatically column-by-column, and uppercase tags like <code>VOC</code>, <code>1SG</code>, or <code>NOM</code> render in small caps.</i></p>
+
+<h3>Callout Boxes</h3>
+<pre style="padding:8px; border-radius:4px;">::: note Historical Note
+Final vowels were dropped in unstressed syllables.
+:::</pre>
+<p><i>Supported types: <code>::: note</code>, <code>::: example</code>, <code>::: rule</code>, <code>::: warning</code>.</i></p>
+"""
+
+DESKTOP_HELP_HTML = """
+<h1>Conlang Dictionary — Desktop Guide</h1>
+<p>Welcome to the desktop studio for creating, documenting, evolving, and analyzing your constructed language.</p>
+
+<h2>Keyboard Shortcuts</h2>
+<table>
+  <tr><th>Shortcut</th><th>Action</th></tr>
+  <tr><td><code>Ctrl+N</code></td><td>Add new word (in Dictionary)</td></tr>
+  <tr><td><code>Ctrl+E</code> / <code>Enter</code></td><td>Edit selected word</td></tr>
+  <tr><td><code>Delete</code> / <code>Backspace</code></td><td>Delete selected word(s)</td></tr>
+  <tr><td><code>Ctrl+F</code></td><td>Focus Dictionary search or Find in Notes editor</td></tr>
+  <tr><td><code>Ctrl+H</code></td><td>Find &amp; Replace in Notes editor</td></tr>
+  <tr><td><code>Ctrl+P</code></td><td>Quick Jump to any word in the dictionary</td></tr>
+  <tr><td><code>Ctrl+Shift+O</code></td><td>Open / Create Project</td></tr>
+  <tr><td><code>Ctrl+Shift+T</code></td><td>Toggle Light / Dark theme</td></tr>
+  <tr><td><code>Ctrl+Shift+S</code></td><td>Open Core Vocabulary Checklist (Swadesh / Leipzig-Jakarta)</td></tr>
+  <tr><td><code>Ctrl+S</code></td><td>Save current Notes chapter immediately</td></tr>
+  <tr><td><code>Ctrl+B</code> / <code>Ctrl+I</code> / <code>Ctrl+K</code></td><td>Bold / Italic / Conlang Script <code>{{f:...}}</code> in Notes</td></tr>
+  <tr><td><code>Ctrl+Enter</code></td><td>Save Word inside Add/Edit Word dialog</td></tr>
+</table>
+
+<h2>Dictionary Panel</h2>
+<ul>
+  <li><b>Rich Search &amp; Filters:</b> Search across <i>All Fields</i>, <i>Conlang</i>, <i>English</i>, <i>IPA</i>, or <i>Description</i>, with optional Regular Expression (Regex) matching and Lexicon Health filters (Missing IPA, Missing Syllabication, Missing Description, Homonyms).</li>
+  <li><b>Bulk Operations:</b> Select multiple rows (<code>Shift+Click</code> or <code>Ctrl+Click</code>) to Bulk Add/Remove Tags, Bulk Add POS, Populate IPA, or Bulk Delete.</li>
+  <li><b>Context Menu:</b> Right-click any word to Edit, Duplicate, Copy Conlang/IPA/ConlangMark citation (<code>{{w:...}}</code> or <code>{{f:...}}</code>), add Etymology/Relations, or Delete.</li>
+  <li><b>Etymology Tree &amp; Searchable Picker:</b> Browse full ancestor and descendant trees recursively and link related words using a live-filtered picker.</li>
+  <li><b>Import / Export:</b> Import vocabulary from CSV (with duplicate skip/overwrite/homonym handling), export to CSV, or publish a complete standalone HTML or Markdown Language Reference.</li>
+</ul>
+
+<h2>Sound Change Applier (SCA)</h2>
+<ul>
+  <li>Define uppercase phoneme classes (e.g., <code>V = a e i o u</code>, <code>P = p t k</code>, <code>B = b d g</code>).</li>
+  <li>Write ordered rules using <code>target &gt; replacement / left _ right</code> (with optional <code>! exception</code>, <code>#</code> word boundaries, and <code>0</code> / <code>∅</code> for deletion or insertion).</li>
+  <li>Test words live with step-by-step derivations, preview changes across your entire dictionary, or batch-create evolved words as etymologically linked derivatives.</li>
+</ul>
+
+<h2>Word Generator</h2>
+<ul>
+  <li>Uses Kozuka syntax (<code>a/b</code> choices, <code>(opt)</code> optional, <code>[group]</code> grouping, <code>*weight</code>, <code>^filter</code>).</li>
+  <li>Auto-fill phoneme rows from your Custom Alphabet, exclude words already in your dictionary, preview live IPA transcriptions, toggle your custom font, and batch-add selected words.</li>
+</ul>
+
+<h2>Notes &amp; Grammar Tables</h2>
+<ul>
+  <li>Write chapters in Markdown + ConlangMark (<code>{{f:...}}</code>, <code>{{ipa:...}}</code>, <code>{{sc:...}}</code>, <code>{{rule:...}}</code>, <code>{{w:word}}</code>, <code>{{table:Name}}</code>, <code>::: gloss</code>, and callout boxes).</li>
+  <li>Use Find &amp; Replace (<code>Ctrl+F</code> / <code>Ctrl+H</code>), export chapters to HTML, Markdown, or PDF, and manage grammar tables with Rename, Duplicate, CSV/Markdown I/O, and custom font previews.</li>
+</ul>
+
+<h2>Alphabet, IPA Chart &amp; Analytics</h2>
+<ul>
+  <li><b>Alphabet:</b> Supports single letters and digraphs/multigraphs (e.g., <code>sh</code>, <code>ch</code>, <code>ng</code>) with longest-match-first sorting and IPA transliteration, live tester bar, audio preview, and quick Latin starter import.</li>
+  <li><b>IPA Chart:</b> Click symbols to copy and append to the IPA Scratchpad, play audio, and toggle <i>Highlight Project Phonemes</i> to visualize your active phoneme inventory.</li>
+  <li><b>Stats Dashboard:</b> Visual charts for POS, Grapheme Frequency, Word Lengths, Tags, and clickable Lexicon Health checks.</li>
+</ul>
+
+<h2>Workspace &amp; Docking</h2>
+<ul>
+  <li>Drag any panel tab to split side-by-side or float into separate windows — your layout and window geometry save automatically between sessions. Use <b>Panels &rarr; Reset Panel Layout</b> anytime.</li>
+  <li>Switch quickly via <b>File &rarr; Recent Projects</b> or enable <b>Auto-open last project on startup</b>.</li>
+</ul>
+"""

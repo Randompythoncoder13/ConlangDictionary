@@ -1,15 +1,38 @@
-import os
-import sys
-
 from PySide6.QtWidgets import (
-    QTableWidget, QTableWidgetItem, QWidget, QLabel, QHBoxLayout, QStyle, QToolButton, QListWidget, QSizePolicy,
-    QApplication, QLineEdit, QPushButton, QVBoxLayout, QGridLayout, QScrollArea, QComboBox, QTextEdit
+    QTableWidget,
+    QTableWidgetItem,
+    QWidget,
+    QLabel,
+    QHBoxLayout,
+    QStyle,
+    QToolButton,
+    QListWidget,
+    QSizePolicy,
+    QApplication,
+    QLineEdit,
+    QPushButton,
+    QVBoxLayout,
+    QGridLayout,
+    QScrollArea,
+    QComboBox,
+    QTextEdit,
 )
-from PySide6.QtGui import QFont, QColor, QPalette, QMouseEvent, QFontMetrics, QStandardItemModel, QStandardItem, QIcon
+from PySide6.QtGui import (
+    QFont,
+    QColor,
+    QPalette,
+    QMouseEvent,
+    QFontMetrics,
+    QStandardItemModel,
+    QStandardItem,
+)
 from PySide6.QtCore import Qt, QSize, Signal, QPoint, QEvent, QRect
 
 import pyperclip
 from playsound3 import playsound
+
+from src.backend.dictionary_service import get_conlang_sort_key
+from src.backend.ipa_data import IPA_PICKER_CATEGORIES, strip_ipa_placeholder
 
 
 class DeselectableListWidget(QListWidget):
@@ -25,26 +48,20 @@ class DeselectableListWidget(QListWidget):
 
 
 class IPACellWidget(QWidget):
-    """
-    A custom widget for a single IPA character cell.
-    It contains the IPA text and a speaker button.
-    The widget itself can be clicked to toggle its active state (background color).
-    The speaker button can be clicked to play a sound.
-    """
+    symbol_copied = Signal(str)
 
     def __init__(self, ipa_text, parent=None):
         super().__init__(None)
         self.ipa_text = ipa_text
         self.is_active = True
+        self._highlighted = False
+        self._dimmed = False
+        self._is_dark = False
         self.parent = parent
 
-        # --- Create Palettes ---
         self.setAutoFillBackground(True)
-        self.normal_palette = self.palette()
-        self.grey_palette = QPalette()
-        self.grey_palette.setColor(QPalette.ColorRole.Window, QColor(240, 240, 240))
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
 
-        # --- Create Widgets ---
         self.label = QLabel(self.ipa_text)
         self.label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.label.setFixedHeight(24)
@@ -56,20 +73,19 @@ class IPACellWidget(QWidget):
         tallest_possible_string = "t͡s"
         text_height = font_metrics.boundingRect(tallest_possible_string).height() + 4
 
-        self.update_background()
-
         if ipa_text and ipa_text != "etc":
             self.speaker_button = QToolButton()
             self.speaker_button.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_MediaPlay))
-
             self.speaker_button.setFixedSize(QSize(text_height, text_height))
             self.speaker_button.setIconSize(QSize(text_height - 4, text_height - 4))
             self.speaker_button.setToolTip(f"Play sound for {self.ipa_text}")
+            self.setToolTip(f"Click to copy '{self.ipa_text}'")
+        else:
+            self.speaker_button = None
 
-        # --- Layout ---
         layout = QHBoxLayout(self)
         layout.addWidget(self.label, 1, Qt.AlignmentFlag.AlignCenter)
-        if ipa_text and ipa_text != "etc":
+        if self.speaker_button:
             layout.addWidget(self.speaker_button, 0)
 
         layout.setContentsMargins(4, 1, 4, 1)
@@ -77,26 +93,35 @@ class IPACellWidget(QWidget):
         self.setLayout(layout)
 
         self.setFixedHeight(text_height + 2)
-
         self.setSizePolicy(QSizePolicy.Policy.MinimumExpanding, QSizePolicy.Policy.Fixed)
 
-        # --- Connections ---
-        if ipa_text and ipa_text != "etc":
+        if self.speaker_button:
             self.speaker_button.clicked.connect(self.play_sound)
-        else:
-            self.speaker_button = None
+
+        self.update_background()
+
+    def set_inventory_state(self, highlighted: bool, dimmed: bool, is_dark: bool = False):
+        self._highlighted = highlighted
+        self._dimmed = dimmed
+        self._is_dark = is_dark
+        self.is_active = not dimmed
+        self.update_background()
 
     def update_background(self):
-        """Updates the widget's background based on the is_active state."""
-        if self.is_active:
-            self.setPalette(self.normal_palette)
-            self.label.setStyleSheet("")
+        if self._highlighted:
+            bg = "rgba(42, 130, 218, 0.30)" if self._is_dark else "rgba(9, 105, 218, 0.16)"
+            fg = "#79c0ff" if self._is_dark else "#0550ae"
+            self.setStyleSheet(f"IPACellWidget {{ background-color: {bg}; border-radius: 4px; }}")
+            self.label.setStyleSheet(f"color: {fg}; font-weight: bold;")
+        elif self._dimmed or not self.is_active:
+            fg = "#555c66" if self._is_dark else "#b0b8c1"
+            self.setStyleSheet("IPACellWidget { background-color: transparent; }")
+            self.label.setStyleSheet(f"color: {fg};")
         else:
-            self.setPalette(self.grey_palette)
-            self.label.setStyleSheet("color: #A3A3A3;")
+            self.setStyleSheet("")
+            self.label.setStyleSheet("")
 
     def mousePressEvent(self, event):
-        """Overrides the mouse press event to toggle the cell's active state."""
         if not self.speaker_button:
             return
 
@@ -111,33 +136,29 @@ class IPACellWidget(QWidget):
         super().mousePressEvent(event)
 
     def copy_to_clipboard(self):
-        pyperclip.copy(self.ipa_text)
+        try:
+            pyperclip.copy(self.ipa_text)
+        except Exception:
+            QApplication.clipboard().setText(self.ipa_text)
+        self.symbol_copied.emit(self.ipa_text)
 
     def play_sound(self):
-        if sys.platform == "win32":
-            path = self.parent.main_app.path.split('\\')
-        else:
-            path = self.parent.main_app.path.split('/')
-        path.remove('src')
-
-        try:
-            path.remove('src')
-        except ValueError:
-            pass
-
-        if os.path.exists(f"{'\\'.join(path)}\\assets\\ipa_sounds"):
-            playsound(f"{'\\'.join(path)}\\assets\\ipa_sounds\\{self.label.text()}.mp3", block=False)
-        else:
-            playsound(f"assets/ipa_sounds/{self.label.text()}.mp3", block=False)
+        backend = self.parent.main_app.backend
+        sound_path = backend.projects.get_ipa_sound_path(self.label.text())
+        if sound_path:
+            playsound(str(sound_path), block=False)
 
 
 class IPATable(QTableWidget):
+    symbol_copied = Signal(str)
+
     def __init__(self, table, rows, cols, parent, variant=0):
         super().__init__()
 
         self.table = table
         self.parent = parent
         self.variant = variant
+        self.cell_widgets: list[IPACellWidget] = []
 
         self.setStyleSheet("QTableWidget { background-color: palette(base); }")
 
@@ -156,8 +177,22 @@ class IPATable(QTableWidget):
         self.populate_table()
         self.resize_table()
 
+    def _register_cell_widget(self, widget: IPACellWidget) -> IPACellWidget:
+        widget.symbol_copied.connect(self.symbol_copied.emit)
+        self.cell_widgets.append(widget)
+        return widget
+
+    def apply_inventory_highlight(self, active_symbols: set[str] | None, is_dark: bool = False):
+        if active_symbols is None:
+            for cell in self.cell_widgets:
+                cell.set_inventory_state(False, False, is_dark=is_dark)
+            return
+        for cell in self.cell_widgets:
+            sym = cell.ipa_text.strip()
+            is_used = bool(sym) and sym in active_symbols
+            cell.set_inventory_state(highlighted=is_used, dimmed=not is_used, is_dark=is_dark)
+
     def create_item(self, text, is_header=False):
-        """Helper function to create a centered QTableWidgetItem."""
         item = QTableWidgetItem(text)
         item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
         if is_header:
@@ -165,10 +200,9 @@ class IPATable(QTableWidget):
         return item
 
     def populate_table(self):
-        """Fills the table with data from the TABLE_DATA list."""
+        self.cell_widgets = []
         for r_idx, row_data in enumerate(self.table):
             for c_idx, cell_text in enumerate(row_data):
-
                 if cell_text is None:
                     continue
 
@@ -184,35 +218,31 @@ class IPATable(QTableWidget):
 
                 if is_header or is_special_cell:
                     item = self.create_item(cell_text, is_header)
-
                     self.setItem(r_idx, c_idx, item)
                 else:
                     cell = QWidget()
                     container = QHBoxLayout(cell)
 
                     if self.variant == 0:
-                        if cell_text.split("/")[0] != " ":
-                            cell_widget_l = IPACellWidget(cell_text.split("/")[0], self.parent)
-                        else:
-                            cell_widget_l = QLabel("           ")
-
-                        if cell_text.split("/")[1] != " ":
-                            cell_widget_r = IPACellWidget(cell_text.split("/")[1], self.parent)
-                        else:
-                            cell_widget_r = QLabel("           ")
-
+                        left_sym, right_sym = cell_text.split("/")
+                        cell_widget_l = (
+                            self._register_cell_widget(IPACellWidget(left_sym, self.parent))
+                            if left_sym != " "
+                            else QLabel("           ")
+                        )
+                        cell_widget_r = (
+                            self._register_cell_widget(IPACellWidget(right_sym, self.parent))
+                            if right_sym != " "
+                            else QLabel("           ")
+                        )
                         container.addWidget(cell_widget_l)
                         container.addWidget(cell_widget_r)
-
                     elif self.variant == 1:
-                        cell_widget = IPACellWidget(cell_text, self.parent)
-
-                        container.addWidget(cell_widget)
+                        container.addWidget(self._register_cell_widget(IPACellWidget(cell_text, self.parent)))
 
                     self.setCellWidget(r_idx, c_idx, cell)
 
     def resize_table(self):
-        """Resizes all columns and rows to fit their content."""
         self.resizeColumnsToContents()
         self.resizeRowsToContents()
         self.setColumnWidth(0, self.columnWidth(0) + 15)
@@ -230,40 +260,14 @@ class IPAPickerPopup(QWidget):
         super().__init__(parent)
 
         self.setWindowFlags(
-            Qt.WindowType.Tool |
-            Qt.WindowType.FramelessWindowHint |
-            Qt.WindowType.WindowStaysOnTopHint |
-            Qt.WindowType.WindowDoesNotAcceptFocus
+            Qt.WindowType.Tool
+            | Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.WindowStaysOnTopHint
+            | Qt.WindowType.WindowDoesNotAcceptFocus
         )
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
 
-        self.ipa_categories = {
-            "Consonants (Pulmonic)": [
-                ['p', 'b', 't', 'd', 'ʈ', 'ɖ', 'c', 'ɟ'],
-                ['k', 'g', 'q', 'ɢ', 'ʔ', 'm', 'ɱ', 'n'],
-                ['ɳ', 'ɲ', 'ŋ', 'ɴ', 'ʙ', 'r', 'ʀ', 'ⱱ'],
-                ['ɾ', 'ɽ', 'ɸ', 'β', 'f', 'v', 'θ', 'ð'],
-                ['s', 'z', 'ʃ', 'ʒ', 'ʂ', 'ʐ', 'ç', 'ʝ'],
-                ['x', 'ɣ', 'χ', 'ʁ', 'ħ', 'ʕ', 'h', 'ɦ'],
-                ['ɬ', 'ɮ', 'ʋ', 'ɹ', 'ɻ', 'j', 'ɰ', 'l'],
-                ['ɭ', 'ʎ', 'ʟ']
-            ],
-            "Consonants (Non-Pulmonic & Other)": [
-                ['ʘ', 'ɓ', 'ǀ', 'ǃ', 'ʄ', 'ǂ', 'ɠ', 'ǁ'],
-                ['ʛ', 'ʍ', 'w', 'ɥ', 'ʜ', 'ʢ', 'ʡ', 'ɕ'],
-                ['ʑ', 'ɺ', 'ɧ']
-            ],
-            "Vowels": [
-                ['i', 'y', 'ɨ', 'ʉ', 'ɯ', 'u', 'ɪ', 'ʏ'],
-                ['ʊ', 'e', 'ø', 'ɘ', 'ɵ', 'ɤ', 'o', 'ə'],
-                ['ɛ', 'œ', 'ɜ', 'ɞ', 'ʌ', 'ɔ', 'æ', 'ɐ'],
-                ['a', 'ɶ', 'ɑ', 'ɒ']
-            ],
-            "Diacritics": [
-                ['◌̥', '◌̬', "◌̩", "◌̯", "◌̆", "◌ʰ", '◌ʷ', '◌ʲ'],
-                ['◌ˠ', '◌ˤ', '◌̃', "◌͡◌", "ː", "ˑ", "ʼ"]
-            ]
-        }
+        self.ipa_categories = IPA_PICKER_CATEGORIES
         self.init_ui()
 
     def init_ui(self):
@@ -295,7 +299,7 @@ class IPAPickerPopup(QWidget):
                     btn.setFixedSize(36, 36)
                     btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 
-                    clean_symbol = symbol.replace('◌', '')
+                    clean_symbol = strip_ipa_placeholder(symbol)
                     btn.clicked.connect(lambda checked=False, s=clean_symbol: self.on_button_clicked(s))
 
                     grid_layout.addWidget(btn, row_idx, col_idx)
@@ -311,6 +315,8 @@ class IPAPickerPopup(QWidget):
 
 
 class IPALineEdit(QWidget):
+    returnPressed = Signal()
+
     def __init__(self, parent=None):
         super().__init__(parent)
 
@@ -319,6 +325,7 @@ class IPALineEdit(QWidget):
 
         self.text_input = QLineEdit()
         self.text_input.setPlaceholderText("Enter IPA Sounds")
+        self.text_input.returnPressed.connect(self.returnPressed.emit)
 
         self.ipa_btn = QPushButton("IPA")
         self.ipa_btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
@@ -359,14 +366,11 @@ class IPALineEdit(QWidget):
     def eventFilter(self, obj, event):
         if event.type() == QEvent.Type.MouseButtonPress and self.ipa_picker.isVisible():
             click_pos = event.globalPosition().toPoint()
-
             if not self.ipa_picker.geometry().contains(click_pos):
                 btn_pos = self.ipa_btn.mapToGlobal(QPoint(0, 0))
                 btn_rect = QRect(btn_pos, self.ipa_btn.size())
-
                 if not btn_rect.contains(click_pos):
                     self.ipa_picker.hide()
-
         return super().eventFilter(obj, event)
 
     def setPlaceholderText(self, text):
@@ -382,42 +386,51 @@ class LetterBlock(QWidget):
     delete_sig = Signal(QWidget)
     edit_sig = Signal(QWidget)
 
-    def __init__(self, letter, ipa, custom_font_family=None):
+    def __init__(self, letter, ipa, custom_font=None, sound_path=None):
         super().__init__()
         self.letter = letter.lower()
         self.ipa = ipa
-        self.custom_font = custom_font_family
-
+        self.custom_font = custom_font
+        self.sound_path = sound_path
         self.init_ui()
 
     def init_ui(self):
         self.setAttribute(Qt.WA_StyledBackground, True)
-        self.setStyleSheet("""
+        self.setStyleSheet(
+            """
             LetterBlock {
                 border: 1px solid #777777;
                 border-radius: 8px;
                 background-color: rgba(128, 128, 128, 0.1);
             }
-        """)
-        self.setFixedSize(140, 160)
+            """
+        )
+        self.setFixedSize(150, 168)
 
         main_layout = QVBoxLayout(self)
-        main_layout.setContentsMargins(5, 5, 5, 5)
+        main_layout.setContentsMargins(6, 6, 6, 6)
 
         top_layout = QHBoxLayout()
 
-        self.btn_edit = QPushButton()
-        self.btn_edit.setText("Edit")
-        self.btn_edit.setFixedSize(50, 30)
+        self.btn_edit = QPushButton("Edit")
+        self.btn_edit.setFixedSize(50, 28)
         self.btn_edit.clicked.connect(lambda: self.edit_sig.emit(self))
 
+        self.btn_play = QToolButton()
+        self.btn_play.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_MediaPlay))
+        self.btn_play.setFixedSize(28, 28)
+        self.btn_play.setToolTip(f"Play IPA sound /{self.ipa}/")
+        self.btn_play.clicked.connect(self.play_sound)
+        self.btn_play.setVisible(bool(self.sound_path))
+
         self.btn_delete = QPushButton("✕")
-        self.btn_delete.setFixedSize(30, 30)
+        self.btn_delete.setFixedSize(28, 28)
         self.btn_delete.setStyleSheet("border: none; color: #ff4444; font-weight: bold;")
         self.btn_delete.clicked.connect(lambda: self.delete_sig.emit(self))
 
         top_layout.addWidget(self.btn_edit)
         top_layout.addStretch()
+        top_layout.addWidget(self.btn_play)
         top_layout.addWidget(self.btn_delete)
         main_layout.addLayout(top_layout)
 
@@ -443,8 +456,8 @@ class LetterBlock(QWidget):
         bottom_layout = QHBoxLayout()
         self.btn_left = QPushButton("◀")
         self.btn_right = QPushButton("▶")
-        self.btn_left.setFixedSize(30, 30)
-        self.btn_right.setFixedSize(30, 30)
+        self.btn_left.setFixedSize(30, 28)
+        self.btn_right.setFixedSize(30, 28)
 
         self.btn_left.clicked.connect(lambda: self.move_left_sig.emit(self))
         self.btn_right.clicked.connect(lambda: self.move_right_sig.emit(self))
@@ -456,49 +469,53 @@ class LetterBlock(QWidget):
 
         self.update_display(False)
 
+    def play_sound(self):
+        if self.sound_path:
+            playsound(str(self.sound_path), block=False)
+
     def update_display(self, use_custom_font):
-        font = self.custom_font if use_custom_font else QApplication.font()
-        font.setPointSize(24)
+        font = QFont(self.custom_font) if (use_custom_font and self.custom_font) else QFont(QApplication.font())
+        grapheme_len = len(self.letter)
+        if grapheme_len <= 1:
+            font.setPointSize(24)
+        elif grapheme_len == 2:
+            font.setPointSize(17)
+        else:
+            font.setPointSize(13)
 
         self.lbl_big_upper.setFont(font)
         self.lbl_big_lower.setFont(font)
 
-        self.lbl_big_upper.setText(self.letter.upper())
-        self.lbl_big_lower.setText(self.letter.lower())
-
-        if use_custom_font:
-            self.lbl_small.setText(f"{self.letter.upper()} /{self.ipa}/")
+        if grapheme_len == 1:
+            self.lbl_big_upper.setText(self.letter.upper())
+            self.lbl_big_lower.setText(self.letter.lower())
+            self.lbl_big_lower.setVisible(True)
+            self.lbl_big_upper.setAlignment(Qt.AlignCenter | Qt.AlignRight)
         else:
-            self.lbl_small.setText(f"/{self.ipa}/")
+            # Show title-case + lowercase or digraph cleanly centered
+            self.lbl_big_upper.setText(self.letter)
+            self.lbl_big_upper.setAlignment(Qt.AlignCenter)
+            self.lbl_big_lower.setVisible(False)
+
+        if use_custom_font and self.custom_font:
+            self.lbl_small.setText(f"{self.letter} /{self.ipa}/")
+        else:
+            self.lbl_small.setText(f"/{self.ipa}/" if self.ipa else "(no IPA)")
 
     def change_font(self, font):
         self.custom_font = font
 
 
 class ConlangTableWidgetItem(QTableWidgetItem):
-    def __init__(self, text, main_app):
+    def __init__(self, text, backend):
         super().__init__(text)
-        self.main_app = main_app
+        self.backend = backend
 
     def __lt__(self, other):
-        # Safely fetch the custom alphabet (assuming it's stored as a list of characters in main_app)
-        # e.g., self.main_app.custom_alphabet = ['z', 'y', 'x', 'a', 'b', ...]
-        alphabet = getattr(self.main_app, 'custom_alphabet', None)
-
-        # Fallback to standard sorting if no custom alphabet is currently defined
+        alphabet = self.backend.alphabet.get_sort_alphabet() if self.backend else None
         if not alphabet:
             return super().__lt__(other)
-
-        # Create a fast O(1) lookup map for the characters
-        order_map = {char: i for i, char in enumerate(alphabet)}
-
-        def get_sort_key(word):
-            # Translate word into a list of integers.
-            # If a character isn't in the alphabet (like a space or hyphen), push it to the end using float('inf')
-            return [order_map.get(char, float('inf')) for char in word.lower()]
-
-        # Compare the numerical keys instead of the strings
-        return get_sort_key(self.text()) < get_sort_key(other.text())
+        return get_conlang_sort_key(self.text(), alphabet) < get_conlang_sort_key(other.text(), alphabet)
 
 
 class MultiSelectComboBox(QComboBox):
@@ -512,7 +529,6 @@ class MultiSelectComboBox(QComboBox):
         self.setModel(self.custom_model)
 
         self.view().viewport().installEventFilter(self)
-
         self.lineEdit().installEventFilter(self)
 
     def eventFilter(self, obj, event):
@@ -545,10 +561,7 @@ class MultiSelectComboBox(QComboBox):
 
     def _update_display_text(self):
         selected = self.get_selected()
-        if selected:
-            self.lineEdit().setText(", ".join(selected))
-        else:
-            self.lineEdit().setText("")
+        self.lineEdit().setText(", ".join(selected) if selected else "")
 
     def get_selected(self):
         selected = []
@@ -573,9 +586,7 @@ class MultiSelectComboBox(QComboBox):
 
 
 class GrammarEditor(QTextEdit):
-    """Plain-text Markdown editor. Intercepts image paste from the clipboard
-    and forces plain-text paste for regular text (so rich text/HTML from
-    other apps doesn't pollute the Markdown source)."""
+    """Plain-text Markdown editor that intercepts image pastes and forces plain-text paste."""
 
     def __init__(self, tab, parent=None):
         super().__init__(parent)

@@ -1,5 +1,3 @@
-"""Pure-Python ConlangMark renderer (Markdown + linguistic macros, glosses, callouts, tables)."""
-
 import base64
 import html
 import os
@@ -26,7 +24,7 @@ WORD_MACRO_RE = re.compile(r"\{\{(?:w|word):([^}]+)\}\}")
 GLOSS_BLOCK_RE = re.compile(r"^:::\s*gloss(?:\s+([^\n]*))?\n(.*?)\n^:::\s*$", re.MULTILINE | re.DOTALL)
 CALLOUT_BLOCK_RE = re.compile(
     r"^:::\s*(note|example|rule|warning)(?:\s+([^\n]*))?\n(.*?)\n^:::\s*$",
-    re.MULTILINE | re.DOTALL | re.IGNORECASE,
+    re.MULTILINE | re.DOTALL | re.IGNORECASE
 )
 GRAMMAR_TAG_RE = re.compile(r"\b([123]?(?:SG|PL|DU)|[A-Z]{2,6})\b")
 
@@ -46,26 +44,24 @@ CALLOUT_TEMPLATE_TITLES = {
 
 
 def render_markdown_fragment(text: str) -> str:
-    """Converts Markdown (with inline HTML preserved) to HTML using the best available engine."""
     if _python_markdown is not None:
-        return _python_markdown.markdown(
-            text,
-            extensions=["tables", "sane_lists", "fenced_code", "nl2br"],
-        )
+        return _python_markdown.markdown(text, extensions=["tables", "sane_lists", "fenced_code", "nl2br"])
+
     if _MarkdownIt is not None:
         md = _MarkdownIt("commonmark", {"html": True, "breaks": True}).enable("table")
         return md.render(text)
-    # Minimal fallback if neither markdown package is installed
+
     paragraphs = [f"<p>{p.replace(chr(10), '<br>')}</p>" for p in text.split("\n\n") if p.strip()]
+
     return "\n".join(paragraphs)
 
 
 def build_gloss_markdown(original: str, morphemes: str, gloss: str, translation: str) -> str:
-    """Builds the inner lines for a Leipzig-style interlinear gloss block."""
     orig = (original or "").strip()
     morph = (morphemes or "").strip()
     gl = (gloss or "").strip()
     trans = (translation or "").strip()
+
     return f'{orig}\n{orig}\n{morph}\n{gl}\n"{trans}"'
 
 
@@ -86,18 +82,9 @@ def build_callout_template(kind: str) -> str:
 
 
 def expand_inline_macros(text: str) -> str:
-    text = FONT_MACRO_RE.sub(
-        lambda m: f'<span class="conlang-script">{html.escape(m.group(1))}</span>',
-        text,
-    )
-    text = IPA_MACRO_RE.sub(
-        lambda m: f'<span class="ipa-badge">{html.escape(m.group(1))}</span>',
-        text,
-    )
-    text = SC_MACRO_RE.sub(
-        lambda m: f'<span class="sc">{html.escape(m.group(1).lower())}</span>',
-        text,
-    )
+    text = FONT_MACRO_RE.sub(lambda m: f'<span class="conlang-script">{html.escape(m.group(1))}</span>', text)
+    text = IPA_MACRO_RE.sub(lambda m: f'<span class="ipa-badge">{html.escape(m.group(1))}</span>', text)
+    text = SC_MACRO_RE.sub(lambda m: f'<span class="sc">{html.escape(m.group(1).lower())}</span>', text)
 
     def _format_rule(match):
         raw = html.escape(match.group(1).strip())
@@ -108,14 +95,10 @@ def expand_inline_macros(text: str) -> str:
 
 
 def expand_gloss_blocks(text: str) -> str:
-    """Transforms ::: gloss ... ::: blocks into aligned flexbox interlinear gloss cards."""
-
     def _format_gloss_tags(token: str) -> str:
         escaped = html.escape(token)
-        return GRAMMAR_TAG_RE.sub(
-            lambda m: f'<span class="sc">{m.group(1).lower()}</span>',
-            escaped,
-        )
+
+        return GRAMMAR_TAG_RE.sub(lambda m: f'<span class="sc">{m.group(1).lower()}</span>', escaped)
 
     def _replace(match):
         title = (match.group(1) or "").strip()
@@ -126,8 +109,7 @@ def expand_gloss_blocks(text: str) -> str:
 
         translation = ""
         if len(raw_lines) >= 2 and (
-            raw_lines[-1].startswith(('"', "'", "“", "‘"))
-            or raw_lines[-1].endswith(('"', "'", "”", "’"))
+                raw_lines[-1].startswith(('"', "'", "“", "‘")) or raw_lines[-1].endswith(('"', "'", "”", "’"))
         ):
             translation = raw_lines.pop()
 
@@ -150,9 +132,7 @@ def expand_gloss_blocks(text: str) -> str:
             units_html.append(f'<div class="gloss-unit">{"".join(col_cells)}</div>')
 
         title_html = f'<div class="gloss-title">{html.escape(title)}</div>' if title else ""
-        trans_html = (
-            f'<div class="gloss-translation">{html.escape(translation)}</div>' if translation else ""
-        )
+        trans_html = (f'<div class="gloss-translation">{html.escape(translation)}</div>' if translation else "")
 
         return (
             f'\n<div class="gloss-card">'
@@ -174,6 +154,7 @@ def expand_callout_blocks(text: str) -> str:
         header = html.escape(custom_title) if custom_title else CALLOUT_DEFAULT_TITLES.get(kind, "Note")
         inner_expanded = expand_inline_macros(body_md)
         inner_html = render_markdown_fragment(inner_expanded)
+
         return (
             f'\n<div class="callout callout-{kind}">'
             f'<div class="callout-header">{header}</div>'
@@ -203,9 +184,11 @@ def table_to_html(table: dict, name: str) -> str:
             cells.append(
                 f'<th scope="row" class="row-header">{expand_inline_macros(html.escape(r_label))}</th>'
             )
+
         for cell in row:
             clean = str(cell).replace("\n", "<br>")
             cells.append(f"<td>{expand_inline_macros(clean)}</td>")
+
         rows_html.append(f'<tr>{"".join(cells)}</tr>')
 
     return (
@@ -220,7 +203,6 @@ def table_to_html(table: dict, name: str) -> str:
 
 
 def table_to_markdown(table: dict, name: str) -> str:
-    """Exports a grammar table to Markdown table syntax."""
     col_headers = table.get("col_headers", [])
     row_headers = table.get("row_headers", [])
     data = table.get("data", [])
@@ -251,13 +233,13 @@ def expand_table_macros(text: str, tables: dict | None) -> str:
         table = tables_map.get(name)
         if not table:
             return f"*[Missing table: {html.escape(name)}]*"
+
         return table_to_html(table, name)
 
     return TABLE_MACRO_RE.sub(_replace, text)
 
 
 def expand_word_macros(text: str, dictionary_entries: list[dict] | None) -> str:
-    """Expands {{w:conlang_word}} / {{word:conlang_word}} into live inline lexicon citations."""
     if not text or "{{" not in text:
         return text
 
@@ -285,6 +267,7 @@ def expand_word_macros(text: str, dictionary_entries: list[dict] | None) -> str:
             parts.append(f'<em class="dict-cite-pos">({pos})</em>')
         if gloss:
             parts.append(f'‘{gloss}’')
+
         return f'<span class="dict-cite">{" ".join(parts)}</span>'
 
     return WORD_MACRO_RE.sub(_replace, text)
@@ -293,9 +276,12 @@ def expand_word_macros(text: str, dictionary_entries: list[dict] | None) -> str:
 def _build_font_face_css(font_path, family_name: str = "ConlangCustomFont") -> str:
     if not font_path:
         return ""
+
     path = Path(font_path)
+
     if not path.exists():
         return ""
+
     try:
         with open(path, "rb") as f:
             font_base64 = base64.b64encode(f.read()).decode("utf-8")
@@ -313,13 +299,9 @@ def _build_font_face_css(font_path, family_name: str = "ConlangCustomFont") -> s
 
 
 def render_document_html(
-    markdown_text: str,
-    tables: dict | None = None,
-    is_dark_mode: bool = False,
-    font_path: str | Path | None = None,
-    dictionary_entries: list[dict] | None = None,
+    markdown_text: str, tables: dict | None = None, is_dark_mode: bool = False, font_path: str | Path | None = None,
+    dictionary_entries: list[dict] | None = None
 ) -> str:
-    """Renders ConlangMark source into a standalone themed HTML document."""
     processed = expand_gloss_blocks(markdown_text or "")
     processed = expand_callout_blocks(processed)
     processed = expand_table_macros(processed, tables)
@@ -593,13 +575,8 @@ def render_document_html(
 
 
 def render_full_reference_markdown(
-    project_name: str,
-    alphabet_entries: list[dict],
-    sections: list[dict],
-    tables: dict,
-    dictionary_entries: list[dict],
+    project_name: str, alphabet_entries: list[dict], sections: list[dict], tables: dict, dictionary_entries: list[dict]
 ) -> str:
-    """Exports an entire conlang project (Alphabet + Grammar + Dictionary) to Markdown."""
     lines = [f"# {project_name} — Complete Language Reference", ""]
 
     if alphabet_entries:
@@ -608,6 +585,7 @@ def render_full_reference_markdown(
             letter = entry.get("letter", "")
             ipa = entry.get("ipa", "")
             lines.append(f"| `{letter}` | /{ipa}/ |")
+
         lines.append("")
 
     if sections:
@@ -628,12 +606,14 @@ def render_full_reference_markdown(
 
     lines.extend([f"## Dictionary ({len(dictionary_entries)} entries)", ""])
     if dictionary_entries:
-        lines.extend(
-            [
-                "| Conlang | IPA | Syllabication | POS | English | Tags | Description |",
-                "| --- | --- | --- | --- | --- | --- | --- |",
-            ]
+        custom_cols = sorted(
+            {k for e in dictionary_entries for k, v in (e.get("custom_fields") or {}).items() if str(v).strip()},
+            key=str.lower,
         )
+
+        base_headers = ["Conlang", "IPA", "Syllabication", "POS", "English", "Tags"] + custom_cols + ["Description"]
+        lines.extend(["| " + " | ".join(base_headers) + " |", "| " + " | ".join(["---"] * len(base_headers)) + " |"])
+
         for entry in dictionary_entries:
             conlang = str(entry.get("conlang", "")).replace("|", "\\|")
             ipa = f"/{entry['ipa']}/" if entry.get("ipa") else ""
@@ -642,22 +622,20 @@ def render_full_reference_markdown(
             eng = ", ".join(entry.get("english", [])).replace("|", "\\|")
             tags = ", ".join(entry.get("tags", [])).replace("|", "\\|")
             desc = str(entry.get("description", "")).replace("\n", " ").replace("|", "\\|")
-            lines.append(f"| **{conlang}** | {ipa} | {syl} | {pos} | {eng} | {tags} | {desc} |")
+            cf = entry.get("custom_fields") or {}
+            cf_vals = [str(cf.get(col, "")).replace("\n", " ").replace("|", "\\|") for col in custom_cols]
+            row_cells = [f"**{conlang}**", ipa, syl, pos, eng, tags] + cf_vals + [desc]
+            lines.append("| " + " | ".join(row_cells) + " |")
+
         lines.append("")
 
     return "\n".join(lines)
 
 
 def render_full_reference_html(
-    project_name: str,
-    alphabet_entries: list[dict],
-    sections: list[dict],
-    tables: dict,
-    dictionary_entries: list[dict],
-    is_dark_mode: bool = False,
-    font_path: str | Path | None = None,
+        project_name: str, alphabet_entries: list[dict], sections: list[dict], tables: dict,
+        dictionary_entries: list[dict], is_dark_mode: bool = False, font_path: str | Path | None = None
 ) -> str:
-    """Exports an entire conlang project into a single standalone printable HTML reference book."""
     md_parts = [f"# {project_name} — Language Reference\n"]
 
     if alphabet_entries:
@@ -676,20 +654,28 @@ def render_full_reference_html(
 
     md_parts.append(f"\n---\n\n## Dictionary ({len(dictionary_entries)} entries)\n")
     if dictionary_entries:
-        md_parts.append("| Word | IPA | POS | English | Description |\n| --- | --- | --- | --- | --- |")
+        custom_cols = sorted(
+            {k for e in dictionary_entries for k, v in (e.get("custom_fields") or {}).items() if str(v).strip()},
+            key=str.lower,
+        )
+
+        headers = ["Word", "IPA", "POS", "English"] + custom_cols + ["Description"]
+        md_parts.append("| " + " | ".join(headers) + " |\n| " + " | ".join(["---"] * len(headers)) + " |")
+
         for entry in dictionary_entries:
             conlang = str(entry.get("conlang", "")).replace("|", "\\|")
             ipa = f"{{{{ipa:/{entry['ipa']}/}}}}" if entry.get("ipa") else ""
             pos = ", ".join(entry.get("pos", [])).replace("|", "\\|")
             eng = ", ".join(entry.get("english", [])).replace("|", "\\|")
             desc = str(entry.get("description", "")).replace("\n", " ").replace("|", "\\|")
-            md_parts.append(f"| **{{{{f:{conlang}}}}}** (`{conlang}`) | {ipa} | {pos} | {eng} | {desc} |")
+            cf = entry.get("custom_fields") or {}
+            cf_vals = [str(cf.get(col, "")).replace("\n", " ").replace("|", "\\|") for col in custom_cols]
+            row_cells = [f"**{{{{f:{conlang}}}}}** (`{conlang}`)", ipa, pos, eng] + cf_vals + [desc]
+            md_parts.append("| " + " | ".join(row_cells) + " |")
 
     combined_md = "\n".join(md_parts)
+
     return render_document_html(
-        markdown_text=combined_md,
-        tables=tables,
-        is_dark_mode=is_dark_mode,
-        font_path=font_path,
-        dictionary_entries=dictionary_entries,
+        markdown_text=combined_md, tables=tables, is_dark_mode=is_dark_mode, font_path=font_path,
+        dictionary_entries=dictionary_entries
     )

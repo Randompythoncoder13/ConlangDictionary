@@ -1,39 +1,14 @@
 from PySide6.QtWidgets import (
-    QWidget,
-    QTabWidget,
-    QVBoxLayout,
-    QHBoxLayout,
-    QGroupBox,
-    QLabel,
-    QLineEdit,
-    QTextEdit,
-    QPushButton,
-    QToolButton,
-    QListWidget,
-    QTableWidget,
-    QTableWidgetItem,
-    QTreeWidget,
-    QTreeWidgetItem,
-    QMessageBox,
-    QInputDialog,
-    QListWidgetItem,
-    QComboBox,
-    QCheckBox,
-    QMenu,
-    QHeaderView,
-    QAbstractItemView,
-    QApplication,
-    QSplitter,
+    QWidget, QTabWidget, QVBoxLayout, QHBoxLayout, QGroupBox, QLabel, QLineEdit, QTextEdit, QPushButton, QToolButton,
+    QListWidget, QTableWidget, QTableWidgetItem, QTreeWidget, QTreeWidgetItem, QMessageBox, QInputDialog,
+    QListWidgetItem, QComboBox, QCheckBox, QMenu, QHeaderView, QAbstractItemView, QApplication, QSplitter
 )
 from PySide6.QtCore import Qt, QTimer, QEvent
 from PySide6.QtGui import QAction, QKeySequence, QShortcut
 
 from src.frontend.desktop.custom_widgets import DeselectableListWidget, ConlangTableWidgetItem
 from src.frontend.desktop.dialogs import (
-    ManagePOSDialog,
-    ManageTagsDialog,
-    WordDialog,
-    WordPickerDialog,
+    ManageCustomFieldsDialog, ManagePOSDialog, ManageTagsDialog, WordDialog, WordPickerDialog
 )
 
 
@@ -126,12 +101,18 @@ class DictionaryTab(QWidget):
         search_frame_layout.addSpacing(6)
 
         manage_row = QHBoxLayout()
-        manage_tags_button = QPushButton("Manage Tags")
+        manage_tags_button = QPushButton("Tags")
+        manage_tags_button.setToolTip("Manage project tags")
         manage_tags_button.clicked.connect(self.manage_tags)
-        pos_button = QPushButton("Manage POS")
+        pos_button = QPushButton("POS")
+        pos_button.setToolTip("Manage Parts of Speech")
         pos_button.clicked.connect(self.manage_pos)
+        cf_button = QPushButton("Custom Fields")
+        cf_button.setToolTip("Manage custom word fields (e.g., Gender, Transitivity)")
+        cf_button.clicked.connect(self.manage_custom_fields)
         manage_row.addWidget(manage_tags_button)
         manage_row.addWidget(pos_button)
+        manage_row.addWidget(cf_button)
         search_frame_layout.addLayout(manage_row)
 
         clear_button = QPushButton("Clear Filters / Show All")
@@ -356,8 +337,12 @@ class DictionaryTab(QWidget):
             self.main_app.tab_stats.refresh_stats_page()
         if hasattr(self.main_app, "tab_ipa"):
             self.main_app.tab_ipa.refresh_inventory_highlight()
+        if hasattr(self.main_app, "tab_flashcards"):
+            self.main_app.tab_flashcards.refresh_filters()
         if hasattr(self.main_app, "update_status_bar"):
             self.main_app.update_status_bar()
+        if hasattr(self.main_app, "update_undo_redo_actions"):
+            self.main_app.update_undo_redo_actions()
 
     def get_selected_word_ids(self) -> list[str]:
         selected_rows = sorted({idx.row() for idx in self.tree.selectedIndexes()})
@@ -371,7 +356,6 @@ class DictionaryTab(QWidget):
         return ids
 
     def apply_health_filter(self, filter_code: str):
-        """Activates a quick health filter (called e.g. from Stats Dashboard) and focuses Dictionary."""
         self.clear_filters()
         idx = self.health_filter_combo.findData(filter_code)
         if idx >= 0:
@@ -554,15 +538,13 @@ class DictionaryTab(QWidget):
         self.add_word_dialog.show()
 
     def _commit_new_word_data(self, new_data: dict, select_after: bool = False, on_saved=None):
+        self.backend.record_undo(f"Add word '{new_data['conlang']}'", domains=("dictionary",))
+
         try:
             new_entry, tags_updated = self.backend.dictionary.add_word(
-                conlang=new_data["conlang"],
-                english=new_data["english"],
-                pos=new_data["pos"],
-                description=new_data["description"],
-                tags=new_data["tags"],
-                ipa=new_data["ipa"],
-                syllable=new_data["syllable"],
+                conlang=new_data["conlang"], english=new_data["english"], pos=new_data["pos"],
+                description=new_data["description"], tags=new_data["tags"], ipa=new_data["ipa"],
+                syllable=new_data["syllable"], custom_fields=new_data.get("custom_fields"),
             )
         except ValueError as e:
             QMessageBox.warning(self, "Input Error", str(e))
@@ -591,6 +573,8 @@ class DictionaryTab(QWidget):
         if not selected_ids:
             QMessageBox.warning(self, "Selection Error", "Please select a word to duplicate.")
             return
+
+        self.backend.record_undo("Duplicate word", domains=("dictionary",))
         copy_entry = self.backend.dictionary.duplicate_word(selected_ids[0])
         if copy_entry:
             self.update_word_display()
@@ -622,6 +606,7 @@ class DictionaryTab(QWidget):
         if reply != QMessageBox.StandardButton.Yes:
             return
 
+        self.backend.record_undo(f"Delete {len(selected_ids)} word(s)", domains=("dictionary",))
         deleted = self.backend.dictionary.bulk_delete_words(selected_ids)
         self.update_word_display()
         self._refresh_dependent_views()
@@ -632,12 +617,17 @@ class DictionaryTab(QWidget):
         if not selected_ids:
             QMessageBox.information(self, "Bulk Action", "Select one or more words first.")
             return
+
         tags = self.backend.dictionary.get_tags()
         tag, ok = QInputDialog.getItem(
-            self, "Bulk Add Tag", f"Add tag to {len(selected_ids)} selected word(s):", tags, 0, True
+            self, "Bulk Add Tag", f"Add tag to {len(selected_ids)} selected word(s):", tags, 0,
+            True
         )
+
         if not ok or not tag.strip():
             return
+
+        self.backend.record_undo(f"Bulk add tag '{tag.strip()}'", domains=("dictionary",))
         count = self.backend.dictionary.bulk_add_tag(selected_ids, tag)
         self.update_tag_filter_listbox()
         self.update_word_display()
@@ -649,14 +639,20 @@ class DictionaryTab(QWidget):
         if not selected_ids:
             QMessageBox.information(self, "Bulk Action", "Select one or more words first.")
             return
+
         tags = self.backend.dictionary.get_tags()
         if not tags:
             return
+
         tag, ok = QInputDialog.getItem(
-            self, "Bulk Remove Tag", f"Remove tag from {len(selected_ids)} selected word(s):", tags, 0, False
+            self, "Bulk Remove Tag", f"Remove tag from {len(selected_ids)} selected word(s):", tags, 0,
+            False
         )
+
         if not ok or not tag.strip():
             return
+
+        self.backend.record_undo(f"Bulk remove tag '{tag.strip()}'", domains=("dictionary",))
         count = self.backend.dictionary.bulk_remove_tag(selected_ids, tag)
         self.update_word_display()
         self._refresh_dependent_views()
@@ -667,12 +663,15 @@ class DictionaryTab(QWidget):
         if not selected_ids:
             QMessageBox.information(self, "Bulk Action", "Select one or more words first.")
             return
+
         pos_list = self.backend.dictionary.get_parts_of_speech()
         pos, ok = QInputDialog.getItem(
             self, "Bulk Add Part of Speech", f"Add POS to {len(selected_ids)} selected word(s):", pos_list, 0, True
         )
         if not ok or not pos.strip():
             return
+
+        self.backend.record_undo(f"Bulk add POS '{pos.strip()}'", domains=("dictionary",))
         count = self.backend.dictionary.bulk_add_pos(selected_ids, pos)
         self.update_filter_pos_listbox()
         self.update_word_display()
@@ -684,17 +683,20 @@ class DictionaryTab(QWidget):
         if not selected_ids:
             QMessageBox.information(self, "Bulk Action", "Select one or more words first.")
             return
-        updated = 0
+
+        self.backend.record_undo("Generate IPA for selected", domains=("dictionary",))
+        modified = []
         for wid in selected_ids:
             entry = self.backend.dictionary.get_word_by_id(wid)
             if entry:
                 entry["ipa"] = self.backend.word_to_ipa(entry.get("conlang", ""))
-                updated += 1
-        if updated:
-            self.backend.dictionary.save_dictionary()
+                modified.append(entry)
+
+        if modified:
+            self.backend.dictionary.persist_words(modified)
             self.update_word_display()
             self._refresh_dependent_views()
-            self._notify_status(f"Generated IPA for {updated} selected word(s).")
+            self._notify_status(f"Generated IPA for {len(modified)} selected word(s).")
 
     def edit_word(self):
         selected_row = self.tree.currentRow()
@@ -707,9 +709,7 @@ class DictionaryTab(QWidget):
         if not self.entry_to_edit:
             return
 
-        self.edit_word_dialog = WordDialog(
-            self.backend.dictionary.word_classes, self, self.entry_to_edit
-        )
+        self.edit_word_dialog = WordDialog(self.backend.dictionary.word_classes, self, self.entry_to_edit)
         self.edit_word_dialog.accepted.connect(self._process_edit_word)
         self.edit_word_dialog.show()
 
@@ -718,16 +718,13 @@ class DictionaryTab(QWidget):
         if not new_data or not self.entry_to_edit:
             return
 
+        self.backend.record_undo(f"Edit word '{self.entry_to_edit['conlang']}'", domains=("dictionary",))
+
         try:
             updated_entry, tags_updated = self.backend.dictionary.update_word(
-                word_id=self.entry_to_edit["id"],
-                conlang=new_data["conlang"],
-                english=new_data["english"],
-                pos=new_data["pos"],
-                description=new_data["description"],
-                tags=new_data["tags"],
-                ipa=new_data["ipa"],
-                syllable=new_data["syllable"],
+                word_id=self.entry_to_edit["id"], conlang=new_data["conlang"], english=new_data["english"],
+                pos=new_data["pos"], description=new_data["description"], tags=new_data["tags"], ipa=new_data["ipa"],
+                syllable=new_data["syllable"], custom_fields=new_data.get("custom_fields")
             )
         except ValueError as e:
             QMessageBox.warning(self, "Input Error", str(e))
@@ -811,6 +808,13 @@ class DictionaryTab(QWidget):
         dialog.exec()
         if dialog.pos_changed:
             self.update_filter_pos_listbox()
+
+    def manage_custom_fields(self):
+        dialog = ManageCustomFieldsDialog(self.backend, self)
+        dialog.exec()
+        if dialog.changed:
+            self.update_word_display()
+            self._refresh_dependent_views()
 
     def toggle_font(self, no_recur=False):
         saved_row = self.tree.currentRow()
@@ -907,15 +911,11 @@ class DictionaryTab(QWidget):
 
     def _pick_target_word_id(self, title: str, prompt: str, exclude_id: str) -> str | None:
         sorted_entries = self.backend.filter_dictionary()
-        picker = WordPickerDialog(
-            sorted_entries,
-            title=title,
-            prompt=prompt,
-            exclude_ids={exclude_id},
-            parent=self,
-        )
+        picker = WordPickerDialog(sorted_entries, title=title, prompt=prompt, exclude_ids={exclude_id}, parent=self)
+
         if picker.exec():
             return picker.selected_uuid
+
         return None
 
     def add_etymology_link(self, link_type):
@@ -1013,7 +1013,7 @@ class DictionaryTab(QWidget):
                 self.tree.setCurrentItem(item)
                 self.tree.scrollToItem(item, QAbstractItemView.ScrollHint.EnsureVisible)
                 return
-        # If hidden by active filters, clear filters and try again
+
         if self.search_entry.text() or self.health_filter_combo.currentIndex() != 0 or self.filter_pos_listbox.selectedItems() or self.tag_filter_listbox.selectedItems():
             self.clear_filters()
             for row in range(self.tree.rowCount()):
@@ -1042,9 +1042,11 @@ class DictionaryTab(QWidget):
             if event.key() in (Qt.Key.Key_Backspace, Qt.Key.Key_Delete):
                 self.delete_word()
                 return True
+
             if event.key() in (Qt.Key.Key_Enter, Qt.Key.Key_Return):
                 self.edit_word()
                 return True
+
         return super().eventFilter(source, event)
 
     def refresh_font(self):

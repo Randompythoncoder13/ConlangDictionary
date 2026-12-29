@@ -4,35 +4,10 @@ import sys
 from pathlib import Path
 
 from PySide6.QtWidgets import (
-    QVBoxLayout,
-    QHBoxLayout,
-    QGridLayout,
-    QGroupBox,
-    QLabel,
-    QLineEdit,
-    QComboBox,
-    QTextEdit,
-    QPushButton,
-    QToolButton,
-    QListWidget,
-    QMessageBox,
-    QDialog,
-    QDialogButtonBox,
-    QListWidgetItem,
-    QStyle,
-    QFormLayout,
-    QScrollArea,
-    QWidget,
-    QFileDialog,
-    QMenu,
-    QCheckBox,
-    QRadioButton,
-    QTableWidget,
-    QTableWidgetItem,
-    QHeaderView,
-    QAbstractItemView,
-    QProgressBar,
-    QApplication,
+    QVBoxLayout, QHBoxLayout, QGridLayout, QGroupBox, QLabel, QLineEdit, QComboBox, QTextEdit, QPushButton, QToolButton,
+    QListWidget, QMessageBox, QDialog, QDialogButtonBox, QListWidgetItem, QStyle, QFormLayout, QScrollArea, QWidget,
+    QFileDialog, QMenu, QCheckBox, QRadioButton, QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView,
+    QProgressBar, QApplication, QSpinBox, QSlider, QInputDialog
 )
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QAction, QFont, QFontDatabase, QKeySequence, QPixmap, QShortcut
@@ -44,17 +19,10 @@ from src.frontend.desktop.custom_widgets import IPALineEdit, MultiSelectComboBox
 
 
 class WordDialog(QDialog):
-    """Unified dialog window for adding a new word or editing an existing dictionary entry."""
-
     save_and_continue = Signal(dict)
 
     def __init__(
-        self,
-        word_classes,
-        parent=None,
-        entry_to_edit=None,
-        default_word=None,
-        default_english=None,
+        self, word_classes, parent=None, entry_to_edit=None, default_word=None, default_english=None
     ):
         super().__init__(parent)
         self.info_parent = parent
@@ -75,7 +43,6 @@ class WordDialog(QDialog):
         layout = QGridLayout(self)
         self.setLayout(layout)
 
-        # 1. Conlang Word
         layout.addWidget(QLabel("Conlang Word:"), 0, 0)
         self.con_entry = QLineEdit()
         if self.is_edit_mode:
@@ -85,16 +52,12 @@ class WordDialog(QDialog):
         self.con_entry.textChanged.connect(self._check_homonym_notice)
         layout.addWidget(self.con_entry, 0, 1, 1, 2)
 
-        # Live homonym / duplicate indicator
         self.homonym_notice = QLabel("")
-        self.homonym_notice.setStyleSheet(
-            "color: #d97706; font-size: 11px; padding: 2px 4px;"
-        )
+        self.homonym_notice.setStyleSheet("color: #d97706; font-size: 11px; padding: 2px 4px;")
         self.homonym_notice.setWordWrap(True)
         self.homonym_notice.hide()
         layout.addWidget(self.homonym_notice, 1, 1, 1, 2)
 
-        # 2. English Translation
         layout.addWidget(QLabel("English Translation:"), 2, 0)
         self.eng_entry = QLineEdit()
         if self.is_edit_mode:
@@ -105,7 +68,6 @@ class WordDialog(QDialog):
             self.eng_entry.setPlaceholderText("e.g., set, place")
         layout.addWidget(self.eng_entry, 2, 1, 1, 2)
 
-        # 3. Syllabication
         layout.addWidget(QLabel("Syllabication:"), 3, 0)
         self.syllable_entry = QLineEdit()
         if self.is_edit_mode and self.entry_to_edit.get("syllable"):
@@ -118,7 +80,6 @@ class WordDialog(QDialog):
             self.con_entry.setFont(self.main_app.custom_qfont)
             self.syllable_entry.setFont(self.main_app.custom_qfont)
 
-        # 4. IPA Pronunciation
         layout.addWidget(QLabel("IPA Pronunciation:"), 4, 0)
         self.ipa_entry = IPALineEdit()
         if self.is_edit_mode and self.entry_to_edit.get("ipa"):
@@ -132,7 +93,6 @@ class WordDialog(QDialog):
         self.btn_refresh_ipa.clicked.connect(self.fill_ipa)
         layout.addWidget(self.btn_refresh_ipa, 4, 2)
 
-        # 5. Part of Speech
         layout.addWidget(QLabel("Part of Speech:"), 5, 0)
         self.pos_box = MultiSelectComboBox()
         self.pos_box.addItems(self.word_classes)
@@ -140,7 +100,6 @@ class WordDialog(QDialog):
             self.pos_box.set_selected(self.entry_to_edit.get("pos", []))
         layout.addWidget(self.pos_box, 5, 1, 1, 2)
 
-        # 6. Description
         layout.addWidget(QLabel("Description:"), 6, 0, Qt.AlignmentFlag.AlignTop)
         self.desc_text = QTextEdit()
         self.desc_text.setMinimumHeight(100)
@@ -148,7 +107,6 @@ class WordDialog(QDialog):
             self.desc_text.setText(self.entry_to_edit.get("description", ""))
         layout.addWidget(self.desc_text, 6, 1, 1, 2)
 
-        # 7. Tags + quick tag picker
         layout.addWidget(QLabel("Tags (comma-sep):"), 7, 0)
         self.tags_entry = QLineEdit()
         if self.is_edit_mode:
@@ -166,7 +124,36 @@ class WordDialog(QDialog):
         self.pick_tags_btn.setMenu(self._tags_menu)
         layout.addWidget(self.pick_tags_btn, 7, 2)
 
-        # Buttons
+        self.custom_field_widgets: dict[str, QWidget] = {}
+        cf_group = QGroupBox("Custom Fields (e.g., Gender, Transitivity, Animacy)")
+        cf_outer = QVBoxLayout(cf_group)
+        cf_outer.setContentsMargins(8, 8, 8, 6)
+        cf_outer.setSpacing(4)
+
+        cf_scroll = QScrollArea()
+        cf_scroll.setWidgetResizable(True)
+        cf_scroll.setMaximumHeight(140)
+        cf_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        self.cf_container = QWidget()
+        self.cf_form = QFormLayout(self.cf_container)
+        self.cf_form.setContentsMargins(2, 2, 2, 2)
+        self.cf_form.setSpacing(4)
+        cf_scroll.setWidget(self.cf_container)
+        cf_outer.addWidget(cf_scroll)
+
+        cf_btn_row = QHBoxLayout()
+        add_cf_btn = QPushButton("+ Add Custom Field...")
+        add_cf_btn.setToolTip("Define a new project custom field right here (text or dropdown choices)")
+        add_cf_btn.clicked.connect(self._create_custom_field_inline)
+        cf_btn_row.addWidget(add_cf_btn)
+        cf_btn_row.addStretch()
+        cf_outer.addLayout(cf_btn_row)
+
+        layout.addWidget(cf_group, 8, 0, 1, 3)
+        self._rebuild_custom_field_inputs(
+            dict(self.entry_to_edit.get("custom_fields", {}) or {}) if self.is_edit_mode else {}
+        )
+
         button_box = QHBoxLayout()
         hint_label = QLabel("Tip: Ctrl+Enter to save")
         hint_label.setStyleSheet("color: gray; font-size: 11px;")
@@ -186,17 +173,86 @@ class WordDialog(QDialog):
 
         button_box.addWidget(self.save_button)
         button_box.addWidget(self.cancel_button)
-        layout.addLayout(button_box, 8, 0, 1, 3)
+        layout.addLayout(button_box, 9, 0, 1, 3)
 
         QShortcut(QKeySequence("Ctrl+Return"), self, activated=self.save_changes)
         QShortcut(QKeySequence("Ctrl+Enter"), self, activated=self.save_changes)
 
         self._check_homonym_notice(self.con_entry.text())
 
+    def _collect_custom_fields_dict(self) -> dict[str, str]:
+        result: dict[str, str] = {}
+        for fname, widget in self.custom_field_widgets.items():
+            if isinstance(widget, QComboBox):
+                val = widget.currentText().strip()
+            elif isinstance(widget, QLineEdit):
+                val = widget.text().strip()
+            else:
+                val = ""
+
+            if val:
+                result[fname] = val
+
+        return result
+
+    def _rebuild_custom_field_inputs(self, current_values: dict[str, str] | None = None):
+        values = current_values if current_values is not None else self._collect_custom_fields_dict()
+        while self.cf_form.rowCount() > 0:
+            self.cf_form.removeRow(0)
+        self.custom_field_widgets.clear()
+
+        defs = self.backend.dictionary.get_custom_field_defs() if self.backend else []
+        known_names = {d["name"] for d in defs}
+        for extra_k in sorted(values.keys()):
+            if extra_k not in known_names:
+                defs.append({"name": extra_k, "type": "text", "options": []})
+
+        if not defs:
+            placeholder = QLabel("No custom fields yet. Click '+ Add Custom Field...' to create one.")
+            placeholder.setStyleSheet("color: gray; font-size: 11px;")
+            self.cf_form.addRow(placeholder)
+            return
+
+        for fdef in defs:
+            fname = fdef["name"]
+            ftype = fdef.get("type", "text")
+            options = fdef.get("options", [])
+            val = str(values.get(fname, ""))
+            if ftype == "choice":
+                combo = QComboBox()
+                combo.setEditable(True)
+                combo.addItem("")
+                for opt in options:
+                    combo.addItem(opt)
+                combo.setCurrentText(val)
+                self.cf_form.addRow(f"{fname}:", combo)
+                self.custom_field_widgets[fname] = combo
+            else:
+                le = QLineEdit()
+                le.setText(val)
+                le.setPlaceholderText(f"Enter {fname}...")
+                self.cf_form.addRow(f"{fname}:", le)
+                self.custom_field_widgets[fname] = le
+
+    def _create_custom_field_inline(self):
+        if not self.backend:
+            return
+
+        dlg = AddCustomFieldDialog(self)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            try:
+                self.backend.dictionary.add_custom_field_def(dlg.field_name, dlg.field_type, dlg.field_options)
+            except ValueError as e:
+                QMessageBox.warning(self, "Invalid Field", str(e))
+                return
+
+            self._rebuild_custom_field_inputs()
+
     def _populate_tags_menu(self):
         self._tags_menu.clear()
         if not self.backend:
             return
+
         existing_tags = self.backend.dictionary.get_tags()
         if not existing_tags:
             empty_act = QAction("(No saved tags yet)", self)
@@ -224,13 +280,17 @@ class WordDialog(QDialog):
         if not self.backend:
             self.homonym_notice.hide()
             return
+
         clean = (text or "").strip()
         if not clean:
             self.homonym_notice.hide()
             return
+
         matches = self.backend.dictionary.find_words_by_conlang(clean)
+
         if self.is_edit_mode and self.entry_to_edit:
             matches = [m for m in matches if m.get("id") != self.entry_to_edit.get("id")]
+
         if matches:
             glosses = "; ".join(", ".join(m.get("english", [])) for m in matches[:2])
             extra = f" (+{len(matches) - 2} more)" if len(matches) > 2 else ""
@@ -260,6 +320,7 @@ class WordDialog(QDialog):
             "tags": DictionaryService.normalize_list_field(self.tags_entry.text()),
             "ipa": self.ipa_entry.text().strip(),
             "syllable": self.syllable_entry.text().strip(),
+            "custom_fields": self._collect_custom_fields_dict(),
         }
 
     def save_changes(self):
@@ -267,6 +328,7 @@ class WordDialog(QDialog):
         if data is None:
             self.new_entry_data = None
             return
+
         self.new_entry_data = data
         self.accept()
 
@@ -274,6 +336,7 @@ class WordDialog(QDialog):
         data = self._collect_validated_data()
         if data is None:
             return
+
         self.new_entry_data = data
         self.save_and_continue.emit(data)
         self.con_entry.clear()
@@ -282,27 +345,24 @@ class WordDialog(QDialog):
         self.ipa_entry.clear()
         self.desc_text.clear()
         self.tags_entry.clear()
+        self._rebuild_custom_field_inputs({})
         self.homonym_notice.hide()
         self.con_entry.setFocus()
 
     def fill_ipa(self):
         if not self.backend:
             return
+
         word = self.con_entry.text().strip()
         ipa = self.backend.word_to_ipa(word)
         self.ipa_entry.setText(ipa)
 
 
 class WordPickerDialog(QDialog):
-    """Searchable live-filtered word picker for etymology, relations, Notes, and Quick Jump."""
-
     def __init__(
-        self,
-        entries: list[dict],
-        title: str = "Select Word",
-        prompt: str = "Search by conlang word, English meaning, or IPA:",
-        exclude_ids: set[str] | None = None,
-        parent=None,
+            self, entries: list[dict], title: str = "Select Word",
+            prompt: str = "Search by conlang word, English meaning, or IPA:", exclude_ids: set[str] | None = None,
+            parent=None
     ):
         super().__init__(parent)
         self.setWindowTitle(title)
@@ -343,6 +403,7 @@ class WordPickerDialog(QDialog):
         q = (query or "").strip().lower()
         self.listbox.clear()
         shown = 0
+
         for entry in self.all_entries:
             conlang = entry.get("conlang", "")
             english = ", ".join(entry.get("english", []))
@@ -375,8 +436,6 @@ class WordPickerDialog(QDialog):
 
 
 class ImportCsvDialog(QDialog):
-    """Dialog to preview and import a UTF-8 CSV file into the active dictionary."""
-
     def __init__(self, backend, parent=None):
         super().__init__(parent)
         self.backend = backend
@@ -417,7 +476,8 @@ class ImportCsvDialog(QDialog):
 
         self.info_label = QLabel(
             "Required headers: conlang (or word), english (or translation). "
-            "Optional: pos, ipa, syllabication, description, tags, roots, derived, synonyms, antonyms."
+            "Optional: pos, ipa, syllabication, description, tags, roots, derived, synonyms, antonyms. "
+            "Any extra columns (e.g., Gender, Transitivity) are imported automatically as Custom Fields."
         )
         self.info_label.setWordWrap(True)
         self.info_label.setStyleSheet("color: gray; font-size: 11px;")
@@ -487,8 +547,6 @@ class ImportCsvDialog(QDialog):
 
 
 class SwadeshChecklistDialog(QDialog):
-    """Interactive Swadesh 100 / Leipzig-Jakarta 100 core vocabulary coverage tool."""
-
     def __init__(self, backend, on_coin_word=None, parent=None):
         super().__init__(parent)
         self.backend = backend
@@ -599,15 +657,12 @@ class SwadeshChecklistDialog(QDialog):
         if row == -1:
             return
         concept = self.table.item(row, 1).data(Qt.ItemDataRole.UserRole)
-        # Strip parenthetical hints like "1SG (I)" -> "I" or "fly (insect)" -> "fly"
         clean_concept = concept.split("(")[0].strip() or concept
         if self.on_coin_word:
             self.on_coin_word(clean_concept)
 
 
 class ManageTagsDialog(QDialog):
-    """Dialog window for managing the global list of tags."""
-
     def __init__(self, backend, parent=None):
         super().__init__(parent)
         self.backend = backend
@@ -671,8 +726,6 @@ class ManageTagsDialog(QDialog):
 
 
 class ManagePOSDialog(QDialog):
-    """Dialog window for managing the list of Parts of Speech."""
-
     def __init__(self, backend, parent=None):
         super().__init__(parent)
         self.backend = backend
@@ -963,6 +1016,7 @@ class DebugDialog(QDialog):
             f"Directory: {info['data_directory']}\n"
             f"Active Project: {info['active_project']}\n"
             f"Project Location: {info['project_directory']}\n"
+            f"Manifest UUID: {info.get('manifest_uuid', '(none)')}\n"
             f"Assets Root: {info['assets_root']}\n"
             f"Sound Location: {info['sound_location']}\n"
             f"Images Location: {info['images_location']}"
@@ -1005,8 +1059,6 @@ class WordSelectionDialog(QDialog):
 
 
 class GlossDialog(QDialog):
-    """Modal for building a Leipzig-style interlinear gloss block."""
-
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Interlinear Gloss Builder")
@@ -1219,6 +1271,10 @@ class CustomFontManagerDialog(QDialog):
         self.main_app.tab_alphabet.update_font()
         if hasattr(self.main_app, "tab_word_generator"):
             self.main_app.tab_word_generator.refresh_font()
+        if hasattr(self.main_app, "tab_translation"):
+            self.main_app.tab_translation.refresh_font()
+        if hasattr(self.main_app, "tab_flashcards"):
+            self.main_app.tab_flashcards.refresh_font()
         if hasattr(self.main_app, "update_status_bar"):
             self.main_app.update_status_bar()
         self.update_ui_state()
@@ -1235,6 +1291,10 @@ class CustomFontManagerDialog(QDialog):
         self.main_app.tab_alphabet.update_font()
         if hasattr(self.main_app, "tab_word_generator"):
             self.main_app.tab_word_generator.refresh_font()
+        if hasattr(self.main_app, "tab_translation"):
+            self.main_app.tab_translation.refresh_font()
+        if hasattr(self.main_app, "tab_flashcards"):
+            self.main_app.tab_flashcards.refresh_font()
         if hasattr(self.main_app, "update_status_bar"):
             self.main_app.update_status_bar()
         self.update_ui_state()
@@ -1307,3 +1367,821 @@ class FontManagerDialog(QDialog):
         self.font_select.clear()
         self.font_select.addItems(self.main_app.backend.projects.list_app_fonts())
         self.font_select.setCurrentText(dest.name)
+
+
+class AddCustomFieldDialog(QDialog):
+    def __init__(self, parent=None, existing_def: dict | None = None):
+        super().__init__(parent)
+        self.setWindowTitle("Edit Custom Field" if existing_def else "New Custom Field")
+        self.setModal(True)
+        self.setMinimumWidth(380)
+
+        self.field_name = ""
+        self.field_type = "text"
+        self.field_options: list[str] = []
+
+        layout = QFormLayout(self)
+        self.name_edit = QLineEdit()
+        self.name_edit.setPlaceholderText("e.g., Gender, Transitivity, Animacy, Class")
+        layout.addRow("Field Name:", self.name_edit)
+
+        self.type_combo = QComboBox()
+        self.type_combo.addItem("Free Text", "text")
+        self.type_combo.addItem("Dropdown Choices", "choice")
+        self.type_combo.currentIndexChanged.connect(self._toggle_options)
+        layout.addRow("Field Type:", self.type_combo)
+
+        self.options_edit = QLineEdit()
+        self.options_edit.setPlaceholderText("Comma-separated options, e.g., Masculine, Feminine, Neuter")
+        layout.addRow("Choices:", self.options_edit)
+
+        if existing_def:
+            self.name_edit.setText(existing_def.get("name", ""))
+            idx = self.type_combo.findData(existing_def.get("type", "text"))
+            if idx >= 0:
+                self.type_combo.setCurrentIndex(idx)
+            self.options_edit.setText(", ".join(existing_def.get("options", [])))
+
+        self._toggle_options()
+
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self._on_accept)
+        buttons.rejected.connect(self.reject)
+        layout.addRow(buttons)
+
+    def _toggle_options(self):
+        is_choice = self.type_combo.currentData() == "choice"
+        self.options_edit.setEnabled(is_choice)
+
+    def _on_accept(self):
+        name = self.name_edit.text().strip()
+        if not name:
+            QMessageBox.warning(self, "Missing Name", "Please enter a field name.")
+            return
+
+        self.field_name = name
+        self.field_type = self.type_combo.currentData() or "text"
+        self.field_options = DictionaryService.normalize_list_field(self.options_edit.text())
+        self.accept()
+
+
+class ManageCustomFieldsDialog(QDialog):
+    def __init__(self, backend, parent=None):
+        super().__init__(parent)
+        self.backend = backend
+        self.changed = False
+
+        self.setWindowTitle("Manage Custom Word Fields")
+        self.setModal(True)
+        self.setMinimumSize(460, 380)
+
+        layout = QVBoxLayout(self)
+        info = QLabel(
+            "Define custom fields (e.g., Gender, Transitivity, Animacy) that appear when creating/editing words, "
+            "in CSV/Reference/Flashcard exports, and in Morphology rule conditions."
+        )
+        info.setWordWrap(True)
+        info.setStyleSheet("color: gray; font-size: 11px;")
+        layout.addWidget(info)
+
+        self.table = QTableWidget(0, 3)
+        self.table.setHorizontalHeaderLabels(["Field Name", "Type", "Options"])
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.verticalHeader().setVisible(False)
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        layout.addWidget(self.table, 1)
+
+        btn_row = QHBoxLayout()
+        add_btn = QPushButton("+ Add Field...")
+        add_btn.clicked.connect(self.add_field)
+        edit_btn = QPushButton("Edit...")
+        edit_btn.clicked.connect(self.edit_field)
+        del_btn = QPushButton("Remove")
+        del_btn.clicked.connect(self.remove_field)
+        close_btn = QPushButton("Close")
+        close_btn.clicked.connect(self.accept)
+
+        btn_row.addWidget(add_btn)
+        btn_row.addWidget(edit_btn)
+        btn_row.addWidget(del_btn)
+        btn_row.addStretch()
+        btn_row.addWidget(close_btn)
+        layout.addLayout(btn_row)
+
+        self._refresh_table()
+
+    def _refresh_table(self):
+        self.table.setRowCount(0)
+        for fdef in self.backend.dictionary.get_custom_field_defs():
+            r = self.table.rowCount()
+            self.table.insertRow(r)
+            name_item = QTableWidgetItem(fdef["name"])
+            name_item.setData(Qt.ItemDataRole.UserRole, fdef)
+            type_item = QTableWidgetItem("Dropdown" if fdef["type"] == "choice" else "Text")
+            opts_item = QTableWidgetItem(", ".join(fdef.get("options", [])))
+            self.table.setItem(r, 0, name_item)
+            self.table.setItem(r, 1, type_item)
+            self.table.setItem(r, 2, opts_item)
+
+    def add_field(self):
+        dlg = AddCustomFieldDialog(self)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            self.backend.record_undo(f"Add custom field '{dlg.field_name}'", domains=("dictionary",))
+            try:
+                self.backend.dictionary.add_custom_field_def(dlg.field_name, dlg.field_type, dlg.field_options)
+            except ValueError as e:
+                QMessageBox.warning(self, "Error", str(e))
+                return
+
+            self.changed = True
+            self._refresh_table()
+
+    def edit_field(self):
+        row = self.table.currentRow()
+        if row < 0:
+            return
+
+        fdef = self.table.item(row, 0).data(Qt.ItemDataRole.UserRole)
+        dlg = AddCustomFieldDialog(self, existing_def=fdef)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            self.backend.record_undo(f"Edit custom field '{fdef['name']}'", domains=("dictionary",))
+            if dlg.field_name.lower() != fdef["name"].lower():
+                self.backend.dictionary.remove_custom_field_def(fdef["name"])
+            try:
+                self.backend.dictionary.add_custom_field_def(dlg.field_name, dlg.field_type, dlg.field_options)
+            except ValueError as e:
+                QMessageBox.warning(self, "Error", str(e))
+                return
+
+            self.changed = True
+            self._refresh_table()
+
+    def remove_field(self):
+        row = self.table.currentRow()
+        if row < 0:
+            return
+
+        fdef = self.table.item(row, 0).data(Qt.ItemDataRole.UserRole)
+        reply = QMessageBox.question(
+            self, "Remove Custom Field",
+            f"Remove '{fdef['name']}' from project custom fields?\n(Existing values stored on words remain intact.)",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No
+        )
+
+        if reply == QMessageBox.StandardButton.Yes:
+            self.backend.record_undo(f"Remove custom field '{fdef['name']}'", domains=("dictionary",))
+            self.backend.dictionary.remove_custom_field_def(fdef["name"])
+            self.changed = True
+            self._refresh_table()
+
+
+class ForkProjectDialog(QDialog):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.main_app = parent
+        self.forked_name: str | None = None
+        self.opened_fork = False
+
+        self.setWindowTitle("Fork Project")
+        self.setModal(True)
+        self.setMinimumSize(380, 180)
+
+        layout = QVBoxLayout(self)
+        orig = self.main_app.backend.current_project_name or "Project"
+        layout.addWidget(
+            QLabel(
+                f"Create an independent copy (fork) of '{orig}' including its dictionary, alphabet, "
+                "notes, sound changes, morphology, and custom font."
+            )
+        )
+
+        form = QFormLayout()
+        self.name_edit = QLineEdit(f"{orig} Fork")
+        self.name_edit.selectAll()
+        self.name_edit.returnPressed.connect(self._do_fork)
+        form.addRow("New Project Name:", self.name_edit)
+        layout.addLayout(form)
+
+        self.open_chk = QCheckBox("Switch to forked project immediately")
+        self.open_chk.setChecked(True)
+        layout.addWidget(self.open_chk)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Fork Project")
+        buttons.accepted.connect(self._do_fork)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def _do_fork(self):
+        new_name = self.name_edit.text().strip()
+        if not new_name:
+            QMessageBox.warning(self, "Invalid Name", "Please enter a name for the forked project.")
+            return
+
+        try:
+            self.main_app.backend.fork_current_project(new_name, open_fork=self.open_chk.isChecked())
+        except FileExistsError:
+            QMessageBox.warning(self, "Duplicate Name", f"A project named '{new_name}' already exists.")
+            return
+        except Exception as e:
+            QMessageBox.critical(self, "Fork Error", f"Could not fork project:\n{e}")
+            return
+
+        self.forked_name = new_name
+        self.opened_fork = self.open_chk.isChecked()
+        self.accept()
+
+
+class AppearanceSettingsDialog(QDialog):
+    def __init__(self, main_app, parent=None):
+        super().__init__(parent or main_app)
+        self.main_app = main_app
+        self.backend = main_app.backend
+
+        self.setWindowTitle("UI Zoom & Font Size Settings")
+        self.setModal(True)
+        self.setMinimumWidth(420)
+
+        layout = QVBoxLayout(self)
+
+        form = QFormLayout()
+
+        self.font_size_spin = QSpinBox()
+        self.font_size_spin.setRange(8, 24)
+        self.font_size_spin.setSuffix(" pt")
+        self.font_size_spin.setValue(self.backend.projects.get_ui_font_size())
+        form.addRow("Base UI Font Size:", self.font_size_spin)
+
+        zoom_row = QHBoxLayout()
+        self.zoom_slider = QSlider(Qt.Orientation.Horizontal)
+        self.zoom_slider.setRange(75, 175)
+        self.zoom_slider.setSingleStep(5)
+        self.zoom_slider.setPageStep(10)
+
+        self.zoom_spin = QSpinBox()
+        self.zoom_spin.setRange(75, 175)
+        self.zoom_spin.setSingleStep(5)
+        self.zoom_spin.setSuffix("%")
+
+        saved_zoom = self.backend.projects.get_ui_zoom()
+        self.zoom_slider.setValue(saved_zoom)
+        self.zoom_spin.setValue(saved_zoom)
+        self.zoom_slider.valueChanged.connect(self.zoom_spin.setValue)
+        self.zoom_spin.valueChanged.connect(self.zoom_slider.setValue)
+
+        zoom_row.addWidget(self.zoom_slider, 1)
+        zoom_row.addWidget(self.zoom_spin)
+        form.addRow("UI Zoom Scale:", zoom_row)
+
+        layout.addLayout(form)
+
+        preview_hint = QLabel("Shortcuts: Ctrl++ (Zoom In), Ctrl+- (Zoom Out), Ctrl+0 (Reset Zoom).")
+        preview_hint.setStyleSheet("color: gray; font-size: 11px;")
+        layout.addWidget(preview_hint)
+
+        btn_row = QHBoxLayout()
+        reset_btn = QPushButton("Reset Defaults (11 pt / 100%)")
+        reset_btn.clicked.connect(self._reset_defaults)
+        apply_btn = QPushButton("Apply")
+        apply_btn.clicked.connect(self._apply_live)
+        ok_btn = QPushButton("OK")
+        ok_btn.setDefault(True)
+        ok_btn.clicked.connect(self._save_and_close)
+        cancel_btn = QPushButton("Cancel")
+        cancel_btn.clicked.connect(self.reject)
+
+        btn_row.addWidget(reset_btn)
+        btn_row.addStretch()
+        btn_row.addWidget(apply_btn)
+        btn_row.addWidget(ok_btn)
+        btn_row.addWidget(cancel_btn)
+        layout.addLayout(btn_row)
+
+    def _reset_defaults(self):
+        self.font_size_spin.setValue(11)
+        self.zoom_spin.setValue(100)
+        self._apply_live()
+
+    def _apply_live(self):
+        self.main_app.apply_ui_zoom_and_font_size(
+            font_size=self.font_size_spin.value(), zoom_percent=self.zoom_spin.value(), persist=True
+        )
+
+    def _save_and_close(self):
+        self._apply_live()
+        self.accept()
+
+
+class GitHubSyncDialog(QDialog):
+    def __init__(self, main_app, parent=None):
+        super().__init__(parent or main_app)
+        self.main_app = main_app
+        self.backend = main_app.backend
+        self.did_pull = False
+
+        self.setWindowTitle("GitHub Cross-Device Sync")
+        self.setModal(True)
+        self.setMinimumSize(580, 520)
+
+        layout = QVBoxLayout(self)
+
+        cfg_box = QGroupBox("GitHub Repository Configuration")
+        cfg_form = QFormLayout(cfg_box)
+
+        cfg = self.backend.projects.get_github_sync_config()
+
+        self.repo_edit = QLineEdit(cfg["repo"])
+        self.repo_edit.setPlaceholderText("owner/repository (e.g., yourname/my-conlangs)")
+        cfg_form.addRow("Repository:", self.repo_edit)
+
+        self.branch_edit = QLineEdit(cfg["branch"])
+        self.branch_edit.setPlaceholderText("main")
+        cfg_form.addRow("Branch:", self.branch_edit)
+
+        self.base_path_edit = QLineEdit(cfg["base_path"])
+        self.base_path_edit.setPlaceholderText("conlang_projects")
+        cfg_form.addRow("Repo Folder:", self.base_path_edit)
+
+        token_row = QHBoxLayout()
+        self.token_edit = QLineEdit(cfg["token"])
+        self.token_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.token_edit.setPlaceholderText("GitHub Personal Access Token (contents: read & write)")
+        self.show_token_chk = QCheckBox("Show")
+        self.show_token_chk.toggled.connect(
+            lambda checked: self.token_edit.setEchoMode(
+                QLineEdit.EchoMode.Normal if checked else QLineEdit.EchoMode.Password
+            )
+        )
+        token_row.addWidget(self.token_edit, 1)
+        token_row.addWidget(self.show_token_chk)
+        cfg_form.addRow("Access Token:", token_row)
+
+        cfg_btns = QHBoxLayout()
+        save_cfg_btn = QPushButton("Save Settings")
+        save_cfg_btn.clicked.connect(self.save_config)
+        test_btn = QPushButton("Test Connection")
+        test_btn.clicked.connect(self.test_connection)
+        cfg_btns.addWidget(save_cfg_btn)
+        cfg_btns.addWidget(test_btn)
+        cfg_btns.addStretch()
+        cfg_form.addRow("", cfg_btns)
+
+        layout.addWidget(cfg_box)
+
+        sync_box = QGroupBox(f"Manual Sync — Project: {self.backend.current_project_name or '(none)'}")
+        sync_layout = QVBoxLayout(sync_box)
+
+        self.manifest_label = QLabel("")
+        self.manifest_label.setWordWrap(True)
+        self.manifest_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        sync_layout.addWidget(self.manifest_label)
+
+        self.status_output = QTextEdit()
+        self.status_output.setReadOnly(True)
+        self.status_output.setMaximumHeight(130)
+        sync_layout.addWidget(self.status_output)
+
+        action_row = QHBoxLayout()
+        check_btn = QPushButton("Check Sync Status")
+        check_btn.clicked.connect(self.check_status)
+
+        push_btn = QPushButton("Push Local Version to GitHub")
+        push_btn.setToolTip("Split SQLite to JSONs, update manifest UUID, and manually push to GitHub")
+        push_btn.clicked.connect(self.push_to_github)
+
+        pull_btn = QPushButton("Pull / Update from GitHub...")
+        pull_btn.setToolTip("Check manifest UUID, fetch GitHub bundle, and ask for confirmation before updating")
+        pull_btn.clicked.connect(self.pull_from_github)
+
+        action_row.addWidget(check_btn)
+        action_row.addWidget(push_btn)
+        action_row.addWidget(pull_btn)
+        sync_layout.addLayout(action_row)
+
+        remote_row = QHBoxLayout()
+        pull_other_btn = QPushButton("Pull Another Project from GitHub...")
+        pull_other_btn.setToolTip("Download a project stored on GitHub onto this device")
+        pull_other_btn.clicked.connect(self.pull_remote_project_picker)
+
+        save_manifest_btn = QPushButton("Update Local Manifest Only")
+        save_manifest_btn.setToolTip("Manually save a fresh local manifest UUID snapshot without pushing")
+        save_manifest_btn.clicked.connect(self.update_local_manifest_only)
+
+        remote_row.addWidget(pull_other_btn)
+        remote_row.addWidget(save_manifest_btn)
+        remote_row.addStretch()
+        sync_layout.addLayout(remote_row)
+
+        layout.addWidget(sync_box, 1)
+
+        close_row = QHBoxLayout()
+        close_row.addStretch()
+        close_btn = QPushButton("Close")
+        close_btn.clicked.connect(self.accept)
+        close_row.addWidget(close_btn)
+        layout.addLayout(close_row)
+
+        self._refresh_local_manifest_display()
+
+    def _current_config(self) -> dict:
+        return {
+            "token": self.token_edit.text().strip(),
+            "repo": self.repo_edit.text().strip(),
+            "branch": self.branch_edit.text().strip() or "main",
+            "base_path": self.base_path_edit.text().strip() or "conlang_projects",
+        }
+
+    def save_config(self):
+        self.backend.projects.set_github_sync_config(self._current_config())
+        self.status_output.setPlainText("GitHub sync settings saved.")
+
+    def _refresh_local_manifest_display(self):
+        manifest = self.backend.get_local_manifest()
+        if not manifest:
+            self.manifest_label.setText("Local Manifest: (none)")
+            return
+
+        dirty = self.backend.has_local_unsynced_changes()
+        dirty_txt = "Yes (unsaved edits since last manifest snapshot)" if dirty else "No"
+        self.manifest_label.setText(
+            f"Local Manifest UUID: {manifest.get('sync_uuid', '—')}\n"
+            f"Last Synced UUID: {manifest.get('last_synced_uuid') or '(never synced)'}  •  "
+            f"Updated: {manifest.get('updated_at', '—')}\n"
+            f"Local Changes Pending: {dirty_txt}"
+        )
+
+    def test_connection(self):
+        self.save_config()
+
+        try:
+            info = self.backend.get_github_sync_client().test_connection()
+            vis = "Private" if info["private"] else "Public"
+            self.status_output.setPlainText(
+                f"Connected successfully to {info['full_name']} ({vis}, default branch: {info['default_branch']})."
+            )
+        except Exception as e:
+            QMessageBox.warning(self, "Connection Failed", str(e))
+            self.status_output.setPlainText(f"Connection failed: {e}")
+
+    def update_local_manifest_only(self):
+        try:
+            manifest = self.backend.save_local_manifest_snapshot(force_new_uuid=False)
+            self._refresh_local_manifest_display()
+            self.status_output.setPlainText(f"Local manifest updated. UUID: {manifest['sync_uuid']}")
+        except Exception as e:
+            QMessageBox.warning(self, "Manifest Error", str(e))
+
+    def check_status(self):
+        self.save_config()
+
+        try:
+            st = self.backend.check_github_sync_status()
+        except Exception as e:
+            QMessageBox.warning(self, "Sync Check Failed", str(e))
+            self.status_output.setPlainText(f"Sync check failed: {e}")
+            return
+
+        state_descriptions = {
+            "in_sync": "IN SYNC — Local and GitHub manifest UUIDs match with no pending changes.",
+            "remote_missing": "NOT ON GITHUB YET — Push your local project to create the remote bundle.",
+            "local_ahead": "OUT OF SYNC (Local Ahead) — You have local edits not yet pushed to GitHub.",
+            "remote_ahead": "OUT OF SYNC (GitHub Ahead) — A newer version exists on GitHub. Click 'Pull / Update from GitHub'.",
+            "diverged": "OUT OF SYNC (Diverged) — Both local and GitHub have different changes. Push to overwrite GitHub, or Pull to replace local.",
+        }
+
+        desc = state_descriptions.get(st["state"], st["state"])
+        self.status_output.setPlainText(
+            f"Status: {desc}\n"
+            f"Local UUID:  {st['local_uuid']}\n"
+            f"Remote UUID: {st['remote_uuid'] or '(none)'}"
+        )
+        self._refresh_local_manifest_display()
+
+    def push_to_github(self):
+        self.save_config()
+
+        try:
+            st = self.backend.check_github_sync_status()
+            if st["state"] in ("remote_ahead", "diverged"):
+                reply = QMessageBox.question(
+                    self,
+                    "Confirm Push (Out of Sync)",
+                    f"GitHub has a different version (UUID {str(st['remote_uuid'])[:8]}).\n"
+                    "Pushing will replace the remote GitHub version with your local project.\n\n"
+                    "Continue pushing?",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No,
+                )
+                if reply != QMessageBox.StandardButton.Yes:
+                    return
+
+            manifest = self.backend.push_current_project_to_github()
+            self._refresh_local_manifest_display()
+            self.status_output.setPlainText(
+                f"Pushed '{self.backend.current_project_name}' to GitHub!\n"
+                f"Synced UUID: {manifest['sync_uuid']}\n"
+                f"Timestamp: {manifest['updated_at']}"
+            )
+
+            if hasattr(self.main_app, "show_status"):
+                self.main_app.show_status(f"Synced '{self.backend.current_project_name}' to GitHub.")
+        except Exception as e:
+            QMessageBox.critical(self, "Push Failed", f"Could not push to GitHub:\n{e}")
+            self.status_output.setPlainText(f"Push failed: {e}")
+
+    def pull_from_github(self):
+        self.save_config()
+
+        try:
+            st = self.backend.check_github_sync_status()
+        except Exception as e:
+            QMessageBox.critical(self, "Sync Check Failed", f"Could not check GitHub manifest:\n{e}")
+            return
+
+        if st["state"] == "remote_missing":
+            QMessageBox.information(
+                self,
+                "Not Found on GitHub",
+                f"No remote bundle for '{self.backend.current_project_name}' exists on GitHub yet.",
+            )
+            return
+
+        if st["state"] == "in_sync":
+            reply = QMessageBox.question(
+                self,
+                "Already In Sync",
+                "Local and GitHub manifest UUIDs already match. Re-download and apply from GitHub anyway?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if reply != QMessageBox.StandardButton.Yes:
+                return
+
+        try:
+            remote_manifest, files_map, summary = self.backend.fetch_remote_project_bundle()
+        except Exception as e:
+            QMessageBox.critical(self, "Pull Failed", f"Could not download bundle from GitHub:\n{e}")
+            return
+
+        confirm_msg = (
+            f"Remote version pulled from GitHub for '{self.backend.current_project_name}':\n\n"
+            f"• Remote UUID: {summary['sync_uuid']}\n"
+            f"• Local UUID:  {st['local_uuid']}\n"
+            f"• Remote Updated: {summary['updated_at']}\n"
+            f"• Dictionary Words: {summary['word_count']} (Local: {len(self.backend.dictionary.entries)})\n"
+            f"• Notes Chapters: {summary['chapter_count']}  |  Grammar Tables: {summary['table_count']}\n"
+            f"• Alphabet Stacks: {summary['alphabet_stacks']}  |  Morphology Rules: {summary['morphology_rules']}\n\n"
+            "Replace your local project data with this GitHub version?"
+        )
+
+        reply = QMessageBox.question(
+            self, "Confirm Update from GitHub", confirm_msg,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No,
+        )
+
+        if reply != QMessageBox.StandardButton.Yes:
+            self.status_output.setPlainText("Pull cancelled by user. Local project was not modified.")
+            return
+
+        try:
+            self.backend.apply_pulled_bundle(files_map, remote_manifest)
+            self.did_pull = True
+            self._refresh_local_manifest_display()
+            self.status_output.setPlainText(
+                f"Updated local project from GitHub!\nSynced UUID: {remote_manifest.get('sync_uuid')}"
+            )
+            QMessageBox.information(self, "Sync Complete", "Local project updated from GitHub!")
+        except Exception as e:
+            QMessageBox.critical(self, "Apply Failed", f"Could not apply GitHub bundle:\n{e}")
+
+    def pull_remote_project_picker(self):
+        self.save_config()
+
+        try:
+            remote_projects = self.backend.get_github_sync_client().list_remote_projects()
+        except Exception as e:
+            QMessageBox.critical(self, "GitHub Error", f"Could not list remote projects:\n{e}")
+            return
+
+        if not remote_projects:
+            QMessageBox.information(self, "No Remote Projects", "No synced projects found in the GitHub repository.")
+            return
+
+        name, ok = QInputDialog.getItem(
+            self, "Pull Project from GitHub", "Choose a remote project to download:", remote_projects,
+            0, False
+        )
+
+        if not ok or not name:
+            return
+
+        try:
+            remote_manifest, files_map, summary = self.backend.fetch_remote_project_bundle(project_name=name)
+        except Exception as e:
+            QMessageBox.critical(self, "Pull Failed", f"Could not fetch '{name}':\n{e}")
+            return
+
+        exists_note = (
+            f"\nWARNING: A local project named '{name}' already exists and will be replaced."
+            if self.backend.projects.project_exists(name)
+            else "\nThis will create and open the project locally."
+        )
+
+        reply = QMessageBox.question(
+            self,
+            "Confirm Pull Project",
+            f"Download '{name}' from GitHub?\n\n"
+            f"• Remote UUID: {summary['sync_uuid']}\n"
+            f"• Words: {summary['word_count']}  |  Chapters: {summary['chapter_count']}  |  Rules: {summary['morphology_rules']}"
+            f"{exists_note}",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+
+        try:
+            self.backend.apply_pulled_bundle(files_map, remote_manifest, project_name=name)
+            self.did_pull = True
+            self._refresh_local_manifest_display()
+            QMessageBox.information(self, "Pulled Project", f"Project '{name}' downloaded and opened!")
+        except Exception as e:
+            QMessageBox.critical(self, "Apply Failed", f"Could not apply pulled project:\n{e}")
+
+
+class CapitalizationRulesDialog(QDialog):
+    def __init__(self, backend, parent=None):
+        super().__init__(parent)
+        self.backend = backend
+        self.setWindowTitle("Capitalization Rules")
+        self.setModal(True)
+        self.setMinimumWidth(460)
+
+        rules = self.backend.morphology.get_capitalization_rules()
+
+        layout = QVBoxLayout(self)
+        intro = QLabel(
+            "Configure how translated conlang words should be capitalized according to your language's orthography."
+        )
+        intro.setWordWrap(True)
+        intro.setStyleSheet("color: gray; font-size: 11px;")
+        layout.addWidget(intro)
+
+        form = QFormLayout()
+
+        self.mode_combo = QComboBox()
+        self.mode_combo.addItem("Standard (Rule-based mixed case)", "normal")
+        self.mode_combo.addItem("All Lowercase (unicameral / no capitals)", "all_lower")
+        self.mode_combo.addItem("ALL UPPERCASE", "all_upper")
+        self.mode_combo.addItem("Title Case (Capitalize Every Word)", "title_case")
+        idx = self.mode_combo.findData(rules["case_mode"])
+        if idx >= 0:
+            self.mode_combo.setCurrentIndex(idx)
+        self.mode_combo.currentIndexChanged.connect(self._update_normal_controls)
+        form.addRow("Case Mode:", self.mode_combo)
+        layout.addLayout(form)
+
+        self.normal_group = QGroupBox("Standard Mode Rules")
+        n_form = QFormLayout(self.normal_group)
+
+        self.chk_sentence_start = QCheckBox("Capitalize first word of each sentence / clause")
+        self.chk_sentence_start.setChecked(rules["capitalize_sentence_start"])
+        n_form.addRow("", self.chk_sentence_start)
+
+        self.chk_first_person = QCheckBox("Capitalize 1st-person singular pronoun ('I')")
+        self.chk_first_person.setChecked(rules["capitalize_first_person"])
+        n_form.addRow("", self.chk_first_person)
+
+        self.chk_preserve_proper = QCheckBox("Preserve capitalization of mid-sentence proper nouns from source")
+        self.chk_preserve_proper.setChecked(rules["preserve_source_proper_caps"])
+        n_form.addRow("", self.chk_preserve_proper)
+
+        self.chk_whole_digraph = QCheckBox("Capitalize entire initial digraph (e.g., SHaka instead of Shaka)")
+        self.chk_whole_digraph.setChecked(rules["capitalize_whole_digraph"])
+        n_form.addRow("", self.chk_whole_digraph)
+
+        self.pos_combo = MultiSelectComboBox()
+        self.pos_combo.addItems(self.backend.dictionary.get_parts_of_speech())
+        self.pos_combo.set_selected(rules.get("capitalize_pos", []))
+        n_form.addRow("Always Capitalize POS:", self.pos_combo)
+
+        self.tags_edit = QLineEdit(", ".join(rules.get("capitalize_tags", [])))
+        self.tags_edit.setPlaceholderText("Comma-separated tags, e.g., proper, name, deity")
+        n_form.addRow("Always Capitalize Tags:", self.tags_edit)
+
+        cf_str = "; ".join(f"{k}={v}" for k, v in (rules.get("capitalize_custom_fields") or {}).items())
+        self.cf_edit = QLineEdit(cf_str)
+        self.cf_edit.setPlaceholderText("Optional: Field=Value; e.g., Proper=Yes; Animacy=Divine")
+        n_form.addRow("Custom Field Match:", self.cf_edit)
+
+        layout.addWidget(self.normal_group)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self._save)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+        self._update_normal_controls()
+
+    def _update_normal_controls(self):
+        self.normal_group.setEnabled(self.mode_combo.currentData() == "normal")
+
+    def _save(self):
+        cf_map: dict[str, str] = {}
+        for part in self.cf_edit.text().split(";"):
+            if "=" in part:
+                k, v = part.split("=", 1)
+                if k.strip() and v.strip():
+                    cf_map[k.strip()] = v.strip()
+
+        new_rules = {
+            "case_mode": self.mode_combo.currentData() or "normal",
+            "capitalize_sentence_start": self.chk_sentence_start.isChecked(),
+            "capitalize_first_person": self.chk_first_person.isChecked(),
+            "preserve_source_proper_caps": self.chk_preserve_proper.isChecked(),
+            "capitalize_whole_digraph": self.chk_whole_digraph.isChecked(),
+            "capitalize_pos": self.pos_combo.get_selected(),
+            "capitalize_tags": [t.strip() for t in self.tags_edit.text().split(",") if t.strip()],
+            "capitalize_custom_fields": cf_map,
+        }
+
+        self.backend.record_undo("Update capitalization rules", domains=("morphology",))
+        self.backend.morphology.set_capitalization_rules(new_rules, persist=True)
+        self.accept()
+
+
+class PassThroughDialog(QDialog):
+    def __init__(self, backend, parent=None):
+        super().__init__(parent)
+        self.backend = backend
+        self.setWindowTitle("Translation Pass-Through (Names & Loanwords)")
+        self.setModal(True)
+        self.setMinimumSize(440, 400)
+
+        cfg = self.backend.morphology.get_pass_through_settings()
+
+        layout = QVBoxLayout(self)
+
+        tip = QLabel(
+            "Pass-through words stay as-is in translations without [[brackets]] (and still support "
+            "inflection like {Alice}'s or {Alice}.GEN).\n"
+            "Inline syntax: wrap any word or multi-word name as {Alice}, {New York}, or @Alice."
+        )
+        tip.setWordWrap(True)
+        tip.setStyleSheet("color: gray; font-size: 11px;")
+        layout.addWidget(tip)
+
+        self.auto_chk = QCheckBox("Automatically pass through mid-sentence capitalized names (e.g., Alice, Paris)")
+        self.auto_chk.setChecked(cfg.get("auto_proper_names", True))
+        layout.addWidget(self.auto_chk)
+
+        layout.addWidget(QLabel("Saved Pass-Through Names / Words (also applies at sentence start):"))
+        self.words_list = QListWidget()
+        for w in cfg.get("words", []):
+            self.words_list.addItem(w)
+        layout.addWidget(self.words_list, 1)
+
+        add_row = QHBoxLayout()
+        self.new_word_edit = QLineEdit()
+        self.new_word_edit.setPlaceholderText("Add a name or word (e.g., Alice, London)...")
+        self.new_word_edit.returnPressed.connect(self._add_word)
+        add_btn = QPushButton("+ Add")
+        add_btn.clicked.connect(self._add_word)
+        rem_btn = QPushButton("Remove Selected")
+        rem_btn.clicked.connect(self._remove_selected)
+        add_row.addWidget(self.new_word_edit, 1)
+        add_row.addWidget(add_btn)
+        add_row.addWidget(rem_btn)
+        layout.addLayout(add_row)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self._save)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def _add_word(self):
+        word = self.new_word_edit.text().strip()
+        if not word:
+            return
+        existing = {self.words_list.item(i).text().lower() for i in range(self.words_list.count())}
+        if word.lower() not in existing:
+            self.words_list.addItem(word)
+        self.new_word_edit.clear()
+        self.new_word_edit.setFocus()
+
+    def _remove_selected(self):
+        for item in self.words_list.selectedItems():
+            self.words_list.takeItem(self.words_list.row(item))
+
+    def _save(self):
+        words = [self.words_list.item(i).text().strip() for i in range(self.words_list.count())]
+        self.backend.record_undo("Update pass-through words", domains=("morphology",))
+        self.backend.morphology.set_pass_through_settings(
+            words=words, auto_proper_names=self.auto_chk.isChecked(), persist=True
+        )
+        self.accept()

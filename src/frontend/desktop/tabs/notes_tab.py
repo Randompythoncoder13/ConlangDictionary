@@ -3,40 +3,13 @@ import re
 from pathlib import Path
 
 from PySide6.QtWidgets import (
-    QWidget,
-    QVBoxLayout,
-    QHBoxLayout,
-    QGroupBox,
-    QLabel,
-    QTextBrowser,
-    QPushButton,
-    QToolButton,
-    QListWidget,
-    QTableWidget,
-    QTableWidgetItem,
-    QMessageBox,
-    QInputDialog,
-    QSplitter,
-    QDialog,
-    QFileDialog,
-    QMenu,
-    QApplication,
-    QLineEdit,
-    QFrame,
-    QButtonGroup,
-    QCheckBox,
+    QWidget, QVBoxLayout, QHBoxLayout, QGroupBox, QLabel, QTextBrowser, QPushButton, QToolButton, QListWidget,
+    QTableWidget, QTableWidgetItem, QMessageBox, QInputDialog, QSplitter, QDialog, QFileDialog, QMenu, QApplication,
+    QLineEdit, QFrame, QButtonGroup, QCheckBox
 )
 from PySide6.QtGui import (
-    QTextCursor,
-    QTextDocument,
-    QFont,
-    QAction,
-    QImage,
-    QSyntaxHighlighter,
-    QTextCharFormat,
-    QColor,
-    QKeySequence,
-    QShortcut,
+    QTextCursor, QTextDocument, QFont, QAction, QImage, QSyntaxHighlighter, QTextCharFormat, QColor, QKeySequence,
+    QShortcut
 )
 from PySide6.QtCore import Qt, QTimer, QPoint, QRect, QEvent, QUrl, QBuffer, QIODevice
 from PySide6.QtWebEngineWidgets import QWebEngineView
@@ -129,6 +102,11 @@ class NotesTab(QWidget):
         self.autosave_timer.setInterval(1000)
         self.autosave_timer.timeout.connect(self._autosave_rules)
 
+        self.preview_debounce_timer = QTimer(self)
+        self.preview_debounce_timer.setSingleShot(True)
+        self.preview_debounce_timer.setInterval(300)
+        self.preview_debounce_timer.timeout.connect(self._render_debounced_preview)
+
         self.table_autosave_timer = QTimer(self)
         self.table_autosave_timer.setSingleShot(True)
         self.table_autosave_timer.setInterval(1200)
@@ -210,6 +188,7 @@ class NotesTab(QWidget):
         editor_v_layout.addWidget(self._build_status_bar())
 
         editor_h_layout.addWidget(editor_pane, 1)
+
         return editor_frame
 
     def _build_sections_pane(self):
@@ -308,10 +287,12 @@ class NotesTab(QWidget):
         heading_btn = QToolButton()
         heading_btn.setText("Heading ▾")
         heading_menu = QMenu(heading_btn)
+
         for level, desc in ((1, "H1 — Chapter Section"), (2, "H2 — Sub-section"), (3, "H3 — Topic")):
             action = QAction(desc, self)
             action.triggered.connect(lambda checked=False, lvl=level: self._insert_heading(lvl))
             heading_menu.addAction(action)
+
         heading_btn.setMenu(heading_menu)
         heading_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         layout.addWidget(heading_btn)
@@ -402,6 +383,7 @@ class NotesTab(QWidget):
             act = QAction(label, self)
             act.triggered.connect(lambda checked=False, k=kind: self._insert_callout(k))
             callout_menu.addAction(act)
+
         callout_btn.setMenu(callout_menu)
         callout_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         layout.addWidget(callout_btn)
@@ -453,9 +435,8 @@ class NotesTab(QWidget):
 
         for idx, (label, tip) in enumerate(
             (
-                ("Write", "Editor only"),
-                ("Split", "Side-by-side Editor and Live Preview"),
-                ("Read", "Clean Reader view only"),
+                ("Write", "Editor only"), ("Split", "Side-by-side Editor and Live Preview"),
+                ("Read", "Clean Reader view only")
             )
         ):
             btn = QPushButton(label)
@@ -467,6 +448,7 @@ class NotesTab(QWidget):
             layout.addWidget(btn)
 
         self.view_group.idClicked.connect(self._set_view_mode)
+
         return bar
 
     def _build_status_bar(self):
@@ -566,6 +548,7 @@ class NotesTab(QWidget):
         query = self.find_input.text()
         if not query:
             return
+
         flags = QTextDocument.FindFlag(0)
         if backward:
             flags |= QTextDocument.FindFlag.FindBackward
@@ -574,7 +557,6 @@ class NotesTab(QWidget):
 
         found = self.editor.find(query, flags)
         if not found:
-            # Wrap around
             cursor = self.editor.textCursor()
             cursor.movePosition(
                 QTextCursor.MoveOperation.End if backward else QTextCursor.MoveOperation.Start
@@ -586,11 +568,11 @@ class NotesTab(QWidget):
         query = self.find_input.text()
         if not query:
             return
+
         cursor = self.editor.textCursor()
         selected = cursor.selectedText()
-        matches = (
-            selected == query if self.find_case_chk.isChecked() else selected.lower() == query.lower()
-        )
+        matches = (selected == query if self.find_case_chk.isChecked() else selected.lower() == query.lower())
+
         if matches:
             cursor.insertText(self.replace_input.text())
         self._find_text(backward=False)
@@ -599,6 +581,7 @@ class NotesTab(QWidget):
         query = self.find_input.text()
         if not query:
             return
+
         replacement = self.replace_input.text()
         text = self.editor.toPlainText()
         if self.find_case_chk.isChecked():
@@ -607,6 +590,7 @@ class NotesTab(QWidget):
         else:
             pattern = re.compile(re.escape(query), re.IGNORECASE)
             new_text, count = pattern.subn(lambda _: replacement, text)
+
         if count:
             self.editor.setPlainText(new_text)
             if hasattr(self.main_app, "show_status"):
@@ -716,9 +700,8 @@ class NotesTab(QWidget):
         table_editor_layout.addWidget(save_table_btn)
 
         tables_layout.addWidget(table_editor_frame)
-        return tables_frame
 
-    # --- Chapter Operations ---
+        return tables_frame
 
     def load_grammar_rules(self):
         keep_index = self.current_section_index or 0
@@ -780,6 +763,7 @@ class NotesTab(QWidget):
             return
 
         try:
+            self.backend.record_undo("Add chapter", domains=("grammar",))
             self.backend.grammar.add_section(title)
         except ValueError as e:
             QMessageBox.warning(self, "Duplicate", str(e))
@@ -787,6 +771,8 @@ class NotesTab(QWidget):
 
         self._populate_section_list(select_index=len(self.backend.grammar.get_sections()) - 1)
         self.editor.setFocus()
+        if hasattr(self.main_app, "update_undo_redo_actions"):
+            self.main_app.update_undo_redo_actions()
 
     def _rename_section(self):
         row = self.section_list.currentRow()
@@ -810,6 +796,7 @@ class NotesTab(QWidget):
         row = self.section_list.currentRow()
         if self.backend.grammar.get_section(row) is None:
             return
+
         self.backend.grammar.duplicate_section(row)
         self._populate_section_list(select_index=row + 1)
 
@@ -829,13 +816,17 @@ class NotesTab(QWidget):
         if reply != QMessageBox.StandardButton.Yes:
             return
 
+        self.backend.record_undo(f"Delete chapter '{section['title']}'", domains=("grammar",))
         next_index = self.backend.grammar.delete_section(row)
         self._populate_section_list(select_index=next_index)
+        if hasattr(self.main_app, "update_undo_redo_actions"):
+            self.main_app.update_undo_redo_actions()
 
     def _move_section(self, direction: int):
         row = self.section_list.currentRow()
         if row < 0:
             return
+
         new_row = self.backend.grammar.move_section(row, direction)
         if new_row != row:
             self._populate_section_list(select_index=new_row)
@@ -848,8 +839,45 @@ class NotesTab(QWidget):
         self.backend.grammar.update_section_content(self.current_section_index, text, persist=False)
         self.save_status_label.setText("Unsaved changes...")
         self._update_word_count(text)
-        self._update_preview(text)
+
+        self.preview_debounce_timer.start()
         self.autosave_timer.start()
+
+    def _render_debounced_preview(self):
+        if self.current_section_index is None:
+            return
+
+        self._update_preview(self.editor.toPlainText())
+
+    def set_ui_zoom(self, zoom_percent: int):
+        if hasattr(self.preview, "setZoomFactor"):
+            try:
+                self.preview.setZoomFactor(max(0.5, min(2.5, zoom_percent / 100.0)))
+            except Exception:
+                pass
+
+    def append_markdown_to_chapter(self, chapter_index: int, markdown_block: str):
+        sec = self.backend.grammar.get_section(chapter_index)
+        if sec is None:
+            return
+
+        self.backend.record_undo(f"Insert into '{sec['title']}'", domains=("grammar",))
+        existing = sec.get("content", "")
+        sep = "\n\n" if existing and not existing.endswith("\n") else ("\n" if existing else "")
+        updated = f"{existing}{sep}{markdown_block.strip()}\n"
+        self.backend.grammar.update_section_content(chapter_index, updated, persist=True)
+        if self.current_section_index == chapter_index:
+            self._loading = True
+            self.editor.setPlainText(updated)
+            self._loading = False
+            self._update_word_count(updated)
+            self._update_preview(updated)
+            self.save_status_label.setText("All changes saved")
+        else:
+            self.section_list.setCurrentRow(chapter_index)
+
+        if hasattr(self.main_app, "update_undo_redo_actions"):
+            self.main_app.update_undo_redo_actions()
 
     def _update_word_count(self, text: str):
         words, chars = self.backend.grammar.count_words_and_chars(text)
@@ -860,8 +888,6 @@ class NotesTab(QWidget):
         images_dir = str(self.backend.projects.get_images_dir())
         base_url = QUrl.fromLocalFile(images_dir + os.sep)
         self.preview.setHtml(full_html, base_url)
-
-    # --- Editor Insertion Helpers ---
 
     def _wrap_selection(self, prefix, suffix=None):
         suffix = suffix if suffix is not None else prefix
@@ -910,6 +936,7 @@ class NotesTab(QWidget):
             blocks.append(block)
             if block == end_block:
                 break
+
             block = block.next()
 
         edit_cursor = QTextCursor(doc)
@@ -918,6 +945,7 @@ class NotesTab(QWidget):
             line_cursor = QTextCursor(b)
             line_cursor.movePosition(QTextCursor.MoveOperation.StartOfLine)
             line_cursor.insertText("- ")
+
         edit_cursor.endEditBlock()
         self.editor.setFocus()
 
@@ -947,12 +975,14 @@ class NotesTab(QWidget):
                 btn_rect = QRect(btn_pos, self.ipa_btn.size())
                 if not btn_rect.contains(click_pos):
                     self.ipa_picker.hide()
+
         return super().eventFilter(obj, event)
 
     def _insert_image(self):
         file_path, _ = QFileDialog.getOpenFileName(
             self, "Insert Image", "", "Images (*.png *.jpg *.jpeg *.gif *.bmp *.webp)"
         )
+
         if not file_path:
             return
 
@@ -961,6 +991,7 @@ class NotesTab(QWidget):
         alt_text, ok = QInputDialog.getText(
             self, "Image Alt Text", "Enter a short description:", text=default_alt
         )
+
         if not ok or not alt_text.strip():
             alt_text = default_alt
 
@@ -1007,12 +1038,12 @@ class NotesTab(QWidget):
         if not entries:
             QMessageBox.information(self, "Empty Dictionary", "Add words to your dictionary first.")
             return
+
         picker = WordPickerDialog(
-            entries,
-            title="Cite Dictionary Word",
-            prompt="Choose a word to cite in your chapter ({{w:word}}):",
-            parent=self,
+            entries, title="Cite Dictionary Word", prompt="Choose a word to cite in your chapter ({{w:word}}):",
+            parent=self
         )
+
         if picker.exec() and picker.selected_word:
             self.editor.insertPlainText(f"{{{{w:{picker.selected_word['conlang']}}}}}")
             self.editor.setFocus()
@@ -1020,11 +1051,13 @@ class NotesTab(QWidget):
     def _export_chapter_html(self):
         if self.current_section_index is None:
             return
+
         section = self.backend.grammar.get_section(self.current_section_index)
         title = section["title"] if section else "chapter"
         file_path, _ = QFileDialog.getSaveFileName(self, "Export Chapter as HTML", f"{title}.html", "HTML Files (*.html)")
         if not file_path:
             return
+
         try:
             html_doc = self.backend.render_notes_html(self.editor.toPlainText(), is_dark_mode=self.is_dark_mode)
             Path(file_path).write_text(html_doc, encoding="utf-8")
@@ -1036,11 +1069,13 @@ class NotesTab(QWidget):
     def _export_chapter_markdown(self):
         if self.current_section_index is None:
             return
+
         section = self.backend.grammar.get_section(self.current_section_index)
         title = section["title"] if section else "chapter"
         file_path, _ = QFileDialog.getSaveFileName(self, "Export Chapter as Markdown", f"{title}.md", "Markdown Files (*.md)")
         if not file_path:
             return
+
         try:
             Path(file_path).write_text(self.editor.toPlainText(), encoding="utf-8")
             if hasattr(self.main_app, "show_status"):
@@ -1051,11 +1086,13 @@ class NotesTab(QWidget):
     def _export_chapter_pdf(self):
         if self.current_section_index is None:
             return
+
         section = self.backend.grammar.get_section(self.current_section_index)
         title = section["title"] if section else "chapter"
         file_path, _ = QFileDialog.getSaveFileName(self, "Export Chapter as PDF", f"{title}.pdf", "PDF Files (*.pdf)")
         if not file_path:
             return
+
         try:
             self.preview.page().printToPdf(file_path)
             if hasattr(self.main_app, "show_status"):
@@ -1066,8 +1103,6 @@ class NotesTab(QWidget):
     def _export_full_reference(self):
         if hasattr(self.main_app, "export_language_reference"):
             self.main_app.export_language_reference()
-
-    # --- Grammar Tables ---
 
     def update_grammar_table_listbox(self):
         self.table_listbox.clear()
@@ -1184,39 +1219,42 @@ class NotesTab(QWidget):
 
         table_name = selected_items[0].text()
         reply = QMessageBox.question(
-            self,
-            "Confirm Delete",
-            f"Are you sure you want to delete the table '{table_name}'?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
+            self, "Confirm Delete", f"Are you sure you want to delete the table '{table_name}'?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No
         )
+
         if reply == QMessageBox.StandardButton.Yes:
+            self.backend.record_undo(f"Delete table '{table_name}'", domains=("grammar",))
             self.backend.grammar.delete_table(table_name)
             self.update_grammar_table_listbox()
             self.table_editor.clear()
             self.table_editor.setRowCount(0)
             self.table_editor.setColumnCount(0)
+            if hasattr(self.main_app, "update_undo_redo_actions"):
+                self.main_app.update_undo_redo_actions()
 
     def rename_grammar_table(self):
         selected_items = self.table_listbox.selectedItems()
         if not selected_items:
             QMessageBox.warning(self, "No Table Selected", "Please select a table to rename.")
             return
+
         old_name = selected_items[0].text()
         new_name, ok = QInputDialog.getText(self, "Rename Table", "New table name:", text=old_name)
         if not ok or not new_name.strip():
             return
+
         try:
             final_name = self.backend.grammar.rename_table(old_name, new_name)
         except (ValueError, KeyError) as e:
             QMessageBox.warning(self, "Rename Error", str(e))
             return
+
         self.update_grammar_table_listbox()
         items = self.table_listbox.findItems(final_name, Qt.MatchFlag.MatchExactly)
         if items:
             self.table_listbox.setCurrentItem(items[0])
         if self.current_section_index is not None:
-            # Reload current chapter content in case {{table:...}} macros were updated
             self._on_section_selected(self.current_section_index)
 
     def duplicate_grammar_table(self):
@@ -1224,12 +1262,14 @@ class NotesTab(QWidget):
         if not selected_items:
             QMessageBox.warning(self, "No Table Selected", "Please select a table to duplicate.")
             return
+
         source_name = selected_items[0].text()
         try:
             copy_name = self.backend.grammar.duplicate_table(source_name)
         except KeyError as e:
             QMessageBox.warning(self, "Duplicate Error", str(e))
             return
+
         self.update_grammar_table_listbox()
         items = self.table_listbox.findItems(copy_name, Qt.MatchFlag.MatchExactly)
         if items:
@@ -1246,11 +1286,12 @@ class NotesTab(QWidget):
         current_row = self.table_editor.currentRow()
         if current_row == -1:
             current_row = self.table_editor.rowCount()
-        # Preserve existing custom vertical headers across insertion
+
         old_headers = [
             (self.table_editor.verticalHeaderItem(r).text() if self.table_editor.verticalHeaderItem(r) else str(r + 1))
             for r in range(self.table_editor.rowCount())
         ]
+
         self.table_editor.insertRow(current_row)
         old_headers.insert(current_row, f"Row {current_row + 1}")
         self.table_editor.setVerticalHeaderLabels(old_headers)
@@ -1270,12 +1311,13 @@ class NotesTab(QWidget):
 
     def add_table_column(self):
         current_col = self.table_editor.currentColumn()
+
         if current_col == -1:
             current_col = self.table_editor.columnCount()
+
         old_headers = [
             (
-                self.table_editor.horizontalHeaderItem(c).text()
-                if self.table_editor.horizontalHeaderItem(c)
+                self.table_editor.horizontalHeaderItem(c).text() if self.table_editor.horizontalHeaderItem(c)
                 else f"Header {c + 1}"
             )
             for c in range(self.table_editor.columnCount())
@@ -1310,6 +1352,7 @@ class NotesTab(QWidget):
             if ok and new_text:
                 self.table_editor.setHorizontalHeaderItem(logical_index, QTableWidgetItem(new_text))
                 self.table_autosave_timer.start()
+
         elif sender == self.table_editor.verticalHeader():
             header_item = self.table_editor.verticalHeaderItem(logical_index)
             old_text = header_item.text() if header_item else str(logical_index + 1)
@@ -1372,6 +1415,7 @@ class NotesTab(QWidget):
         if not selected_items:
             QMessageBox.warning(self, "No Table Selected", "Please select a table to insert.")
             return
+
         if self.current_section_index is None:
             QMessageBox.warning(self, "No Chapter Selected", "Please select a chapter to insert into.")
             return

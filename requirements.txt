@@ -3,3 +3,5 @@ Pyperclip
 playsound3
 pyqtdarktheme-fork
 markdown
+lemminflect
+PySide6-QtAds

@@ -1,5 +1,5 @@
 """
-Kozuka-inspired word generation engine and preset persistence service.
+Kozuka-inspired word generation engine.
 
 Logic mimicked from https://kozuka.kmwc.org/ (https://kozuka.kmwc.org/help.html).
 Original open-source project: https://github.com/auctumnus/kotobazukashii.
@@ -9,9 +9,9 @@ import random
 
 
 def find_matching_bracket(s: str, start_index: int) -> int:
-    """Finds the index of the matching closing bracket for start_index, handling nesting."""
     open_char = s[start_index]
     close_char = {"(": ")", "[": "]", "{": "}"}.get(open_char)
+
     if close_char is None:
         return -1
 
@@ -29,7 +29,6 @@ def find_matching_bracket(s: str, start_index: int) -> int:
 
 
 def split_by_top_level_slash(s: str) -> list[str]:
-    """Splits a string by '/' while ignoring '/' inside nested brackets."""
     parts = []
     depth = 0
     current_part_start = 0
@@ -49,27 +48,30 @@ def split_by_top_level_slash(s: str) -> list[str]:
 
 
 def parse_weight(option_string: str) -> tuple[str, int]:
-    """Parses a pattern string like 'a*b*2' into ('a*b', 2); defaults weight to 1."""
     last_asterisk = option_string.rfind("*")
     if last_asterisk != -1:
         try:
             weight_str = option_string[last_asterisk + 1 :]
             if not weight_str:
                 return option_string, 1
+
             weight = int(weight_str)
             if weight < 0:
                 return option_string, 1
+
             base_pattern = option_string[:last_asterisk]
             return base_pattern, weight
+
         except ValueError:
             pass
+
     return option_string, 1
 
 
 def process_sequence(pattern: str, definitions: dict[str, str]) -> str:
-    """Processes a pattern as a sequence of literals, {}, [], and ()."""
     result = ""
     i = 0
+
     while i < len(pattern):
         char = pattern[i]
 
@@ -83,6 +85,7 @@ def process_sequence(pattern: str, definitions: dict[str, str]) -> str:
             ref_name = pattern[i + 1 : j]
             if ref_name in definitions:
                 result += evaluate_pattern(definitions[ref_name], definitions)
+
             i = j + 1
 
         elif char == "[":
@@ -106,6 +109,7 @@ def process_sequence(pattern: str, definitions: dict[str, str]) -> str:
             if random.random() < 0.5:
                 sub_pattern = pattern[i + 1 : j]
                 result += evaluate_pattern(sub_pattern, definitions)
+
             i = j + 1
 
         else:
@@ -116,7 +120,6 @@ def process_sequence(pattern: str, definitions: dict[str, str]) -> str:
 
 
 def evaluate_pattern(pattern: str, definitions: dict[str, str]) -> str:
-    """Evaluates choices (a/b/c) and weights (a*2), then processes the chosen sequence."""
     options = split_by_top_level_slash(pattern)
     if not options:
         return ""
@@ -134,7 +137,6 @@ def evaluate_pattern(pattern: str, definitions: dict[str, str]) -> str:
 
 
 def generate_words(main_pattern: str, definitions_list: list[dict[str, str]], count: int = 1) -> list[str]:
-    """Generates unique words matching main_pattern and pattern definitions."""
     definitions: dict[str, str] = {}
     for d in definitions_list:
         if isinstance(d, dict):
@@ -168,8 +170,6 @@ def generate_words(main_pattern: str, definitions_list: list[dict[str, str]], co
 
 
 class WordGeneratorService:
-    """Manages word generation presets and invokes the Kozuka generator."""
-
     def __init__(self, db=None):
         self.db = db
         self.presets: list[dict] = []
@@ -198,13 +198,7 @@ class WordGeneratorService:
     def preset_exists(self, name: str) -> bool:
         return self.get_preset(name) is not None
 
-    def save_preset(
-        self,
-        name: str,
-        main_pattern: str,
-        patterns: list[dict[str, str]],
-        overwrite: bool = True,
-    ) -> dict:
+    def save_preset(self, name: str, main_pattern: str, patterns: list[dict[str, str]], overwrite: bool = True) -> dict:
         clean_name = name.strip()
         if not clean_name:
             raise ValueError("Preset name cannot be empty.")
@@ -213,25 +207,38 @@ class WordGeneratorService:
         if existing is not None:
             if not overwrite:
                 raise FileExistsError(f"Preset '{clean_name}' already exists.")
+
             existing["mainPattern"] = main_pattern
             existing["patterns"] = patterns
-            self.save()
+
+            if self.db:
+                self.db.upsert_preset(existing)
+
             return existing
 
         preset = {"name": clean_name, "mainPattern": main_pattern, "patterns": patterns}
         self.presets.append(preset)
-        self.save()
+
+        if self.db:
+            self.db.upsert_preset(preset)
+
         return preset
 
     def delete_preset(self, name: str) -> bool:
         existing = self.get_preset(name)
+
         if existing is None:
             return False
+
         self.presets.remove(existing)
-        self.save()
+
+        if self.db:
+            self.db.delete_preset(name)
+
         return True
 
     def generate(self, main_pattern: str, patterns: list[dict[str, str]], count: int = 100) -> list[str]:
         if count <= 0:
             raise ValueError("Number of words must be a positive integer.")
+
         return generate_words(main_pattern, patterns, count=count)

@@ -37,6 +37,8 @@ class WordDialog(QDialog):
         title = f"Edit '{self.entry_to_edit['conlang']}'" if self.is_edit_mode else "Add Word"
         self.setWindowTitle(title)
         self.setModal(False)
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+        self.finished.connect(self.deleteLater)
         self.setWindowFlags(self.windowFlags() | Qt.WindowType.WindowStaysOnTopHint)
         self.setMinimumSize(540, 440)
 
@@ -239,14 +241,17 @@ class WordDialog(QDialog):
             return
 
         dlg = AddCustomFieldDialog(self)
-        if dlg.exec() == QDialog.DialogCode.Accepted:
-            try:
-                self.backend.dictionary.add_custom_field_def(dlg.field_name, dlg.field_type, dlg.field_options)
-            except ValueError as e:
-                QMessageBox.warning(self, "Invalid Field", str(e))
-                return
+        try:
+            if dlg.exec() == QDialog.DialogCode.Accepted:
+                try:
+                    self.backend.dictionary.add_custom_field_def(dlg.field_name, dlg.field_type, dlg.field_options)
+                except ValueError as e:
+                    QMessageBox.warning(self, "Invalid Field", str(e))
+                    return
 
-            self._rebuild_custom_field_inputs()
+                self._rebuild_custom_field_inputs()
+        finally:
+            dlg.deleteLater()
 
     def _populate_tags_menu(self):
         self._tags_menu.clear()
@@ -1003,6 +1008,8 @@ class DebugDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Debug Menu")
         self.setModal(False)
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+        self.finished.connect(self.deleteLater)
         self.setWindowFlags(self.windowFlags() | Qt.WindowType.WindowStaysOnTopHint)
         self.setMinimumSize(600, 300)
 

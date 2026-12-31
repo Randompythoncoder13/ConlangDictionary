@@ -351,48 +351,54 @@ class AlphabetTab(QWidget):
 
     def edit_block(self, block: LetterBlock):
         dialog = QDialog(self)
-        dialog.setWindowTitle("Edit Letter / Digraph Block")
-        layout = QVBoxLayout(dialog)
+        try:
+            dialog.setWindowTitle("Edit Letter / Digraph Block")
+            layout = QVBoxLayout(dialog)
 
-        layout_letter = QHBoxLayout()
-        layout_letter.addWidget(QLabel("Letter / Digraph:"))
-        input_letter = QLineEdit()
-        input_letter.setText(block.letter)
-        layout_letter.addWidget(input_letter)
-        layout.addLayout(layout_letter)
+            layout_letter = QHBoxLayout()
+            layout_letter.addWidget(QLabel("Letter / Digraph:"))
+            input_letter = QLineEdit()
+            input_letter.setText(block.letter)
+            layout_letter.addWidget(input_letter)
+            layout.addLayout(layout_letter)
 
-        layout_ipa = QHBoxLayout()
-        layout_ipa.addWidget(QLabel("IPA:"))
-        input_ipa = IPALineEdit()
-        input_ipa.setText(block.ipa)
-        layout_ipa.addWidget(input_ipa)
-        layout.addLayout(layout_ipa)
+            layout_ipa = QHBoxLayout()
+            layout_ipa.addWidget(QLabel("IPA:"))
+            input_ipa = IPALineEdit()
+            input_ipa.setText(block.ipa)
+            layout_ipa.addWidget(input_ipa)
+            layout.addLayout(layout_ipa)
 
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
-        buttons.accepted.connect(dialog.accept)
-        buttons.rejected.connect(dialog.reject)
-        layout.addWidget(buttons)
+            buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+            buttons.accepted.connect(dialog.accept)
+            buttons.rejected.connect(dialog.reject)
+            layout.addWidget(buttons)
 
-        if dialog.exec() == QDialog.DialogCode.Accepted:
-            self.backend.record_undo(f"Edit letter '{block.letter}'", domains=("alphabet",))
-            try:
-                self.backend.alphabet.edit_letter_in_stack(
-                    block.stack_idx, block.pos_in_stack, input_letter.text(), input_ipa.text()
-                )
-            except ValueError as e:
-                QMessageBox.warning(self, "Error", str(e))
-                return
+            if dialog.exec() == QDialog.DialogCode.Accepted:
+                self.backend.record_undo(f"Edit letter '{block.letter}'", domains=("alphabet",))
+                try:
+                    self.backend.alphabet.edit_letter_in_stack(
+                        block.stack_idx, block.pos_in_stack, input_letter.text(), input_ipa.text()
+                    )
+                except ValueError as e:
+                    QMessageBox.warning(self, "Error", str(e))
+                    return
 
-            self._rebuild_blocks_from_backend()
-            self._notify_dictionary_sort_changed()
+                self._rebuild_blocks_from_backend()
+                self._notify_dictionary_sort_changed()
+        finally:
+            dialog.deleteLater()
 
     def delete_block(self, block: LetterBlock):
         dialog = WarningDialog(f"Are you sure you wish to delete '{block.letter}'?", self)
-        if dialog.exec():
-            self.backend.record_undo(f"Delete letter '{block.letter}'", domains=("alphabet",))
-            self.backend.alphabet.remove_letter_in_stack(block.stack_idx, block.pos_in_stack)
-            self._rebuild_blocks_from_backend()
-            self._notify_dictionary_sort_changed()
+        try:
+            if dialog.exec():
+                self.backend.record_undo(f"Delete letter '{block.letter}'", domains=("alphabet",))
+                self.backend.alphabet.remove_letter_in_stack(block.stack_idx, block.pos_in_stack)
+                self._rebuild_blocks_from_backend()
+                self._notify_dictionary_sort_changed()
+        finally:
+            dialog.deleteLater()
 
     def toggle_font(self, no_recur=False):
         if not no_recur:
@@ -418,22 +424,28 @@ class AlphabetTab(QWidget):
                 "Any ones manually entered will remain the same. Do you wish to continue?"
             )
         dialog = WarningDialog(msg, self)
-        if not dialog.exec():
-            return
+        try:
+            if not dialog.exec():
+                return
+        finally:
+            dialog.deleteLater()
 
         self.backend.record_undo("Populate IPA fields", domains=("dictionary",))
         total = len(self.backend.dictionary.entries)
         progress = QProgressDialog("Populating IPA Fields...", "Cancel", 0, total, self)
-        progress.setWindowTitle("Please Wait")
-        progress.setWindowModality(Qt.WindowModality.WindowModal)
-        progress.setMinimumDuration(0)
+        try:
+            progress.setWindowTitle("Please Wait")
+            progress.setWindowModality(Qt.WindowModality.WindowModal)
+            progress.setMinimumDuration(0)
 
-        def _on_progress(current, _total):
-            progress.setValue(current)
-            return not progress.wasCanceled()
+            def _on_progress(current, _total):
+                progress.setValue(current)
+                return not progress.wasCanceled()
 
-        updated = self.backend.populate_empty_ipa(progress_callback=_on_progress, overwrite=overwrite)
-        progress.setValue(total)
+            updated = self.backend.populate_empty_ipa(progress_callback=_on_progress, overwrite=overwrite)
+            progress.setValue(total)
+        finally:
+            progress.deleteLater()
         self._notify_dictionary_sort_changed()
         if hasattr(self.main_app, "tab_stats"):
             self.main_app.tab_stats.refresh_stats_page()

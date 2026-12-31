@@ -260,8 +260,10 @@ class IPATable(QTableWidget):
 class IPAPickerPopup(QWidget):
     character_selected = Signal(str)
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, toggle_button=None):
         super().__init__(parent)
+        self._toggle_button = toggle_button
+        self._app_filter_installed = False
 
         self.setWindowFlags(
             Qt.WindowType.Tool
@@ -314,6 +316,45 @@ class IPAPickerPopup(QWidget):
         scroll_area.setWidget(content_widget)
         self.setFixedSize(340, 320)
 
+    def _install_app_filter(self):
+        if not self._app_filter_installed:
+            app = QApplication.instance()
+            if app is not None:
+                app.installEventFilter(self)
+                self._app_filter_installed = True
+
+    def _remove_app_filter(self):
+        if self._app_filter_installed:
+            app = QApplication.instance()
+            if app is not None:
+                app.removeEventFilter(self)
+            self._app_filter_installed = False
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._install_app_filter()
+
+    def hideEvent(self, event):
+        self._remove_app_filter()
+        super().hideEvent(event)
+
+    def closeEvent(self, event):
+        self._remove_app_filter()
+        super().closeEvent(event)
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.Type.MouseButtonPress and self.isVisible():
+            click_pos = event.globalPosition().toPoint()
+            if not self.geometry().contains(click_pos):
+                inside_toggle = False
+                if self._toggle_button is not None and self._toggle_button.isVisible():
+                    btn_pos = self._toggle_button.mapToGlobal(QPoint(0, 0))
+                    btn_rect = QRect(btn_pos, self._toggle_button.size())
+                    inside_toggle = btn_rect.contains(click_pos)
+                if not inside_toggle:
+                    self.hide()
+        return super().eventFilter(obj, event)
+
     def on_button_clicked(self, symbol):
         self.character_selected.emit(symbol)
 
@@ -338,12 +379,16 @@ class IPALineEdit(QWidget):
         layout.addWidget(self.text_input)
         layout.addWidget(self.ipa_btn)
 
-        self.ipa_picker = IPAPickerPopup(self)
+        self._ipa_picker: IPAPickerPopup | None = None
 
         self.ipa_btn.clicked.connect(self.show_ipa_picker)
-        self.ipa_picker.character_selected.connect(self.insert_ipa_character)
 
-        QApplication.instance().installEventFilter(self)
+    @property
+    def ipa_picker(self) -> IPAPickerPopup:
+        if self._ipa_picker is None:
+            self._ipa_picker = IPAPickerPopup(self, toggle_button=self.ipa_btn)
+            self._ipa_picker.character_selected.connect(self.insert_ipa_character)
+        return self._ipa_picker
 
     def text(self):
         return self.text_input.text()
@@ -352,30 +397,26 @@ class IPALineEdit(QWidget):
         self.text_input.setText(text)
 
     def show_ipa_picker(self):
-        if self.ipa_picker.isVisible():
-            self.ipa_picker.hide()
+        if self._ipa_picker is not None and self._ipa_picker.isVisible():
+            self._ipa_picker.hide()
             return
 
+        picker = self.ipa_picker
         button_pos = self.ipa_btn.mapToGlobal(QPoint(0, 0))
         popup_x = button_pos.x()
         popup_y = button_pos.y() + self.ipa_btn.height()
 
-        self.ipa_picker.move(popup_x, popup_y)
-        self.ipa_picker.show()
+        picker.move(popup_x, popup_y)
+        picker.show()
 
     def insert_ipa_character(self, character):
         self.text_input.insert(character)
         self.text_input.setFocus()
 
-    def eventFilter(self, obj, event):
-        if event.type() == QEvent.Type.MouseButtonPress and self.ipa_picker.isVisible():
-            click_pos = event.globalPosition().toPoint()
-            if not self.ipa_picker.geometry().contains(click_pos):
-                btn_pos = self.ipa_btn.mapToGlobal(QPoint(0, 0))
-                btn_rect = QRect(btn_pos, self.ipa_btn.size())
-                if not btn_rect.contains(click_pos):
-                    self.ipa_picker.hide()
-        return super().eventFilter(obj, event)
+    def hideEvent(self, event):
+        if self._ipa_picker is not None and self._ipa_picker.isVisible():
+            self._ipa_picker.hide()
+        super().hideEvent(event)
 
     def setPlaceholderText(self, text):
         self.text_input.setPlaceholderText(text)

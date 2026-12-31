@@ -713,6 +713,8 @@ class NotesTab(QWidget):
         self.save_status_label.setText("All changes saved")
 
     def _autosave_rules(self):
+        if self.backend.db is None or self.backend.db.conn is None:
+            return
         self.backend.grammar.save()
         self.save_status_label.setText("All changes saved")
 
@@ -950,33 +952,33 @@ class NotesTab(QWidget):
         self.editor.setFocus()
 
     def _init_ipa_picker(self):
-        self.ipa_picker = IPAPickerPopup(self)
-        self.ipa_picker.character_selected.connect(self._insert_ipa_character)
-        QApplication.instance().installEventFilter(self)
+        self._ipa_picker: IPAPickerPopup | None = None
+
+    @property
+    def ipa_picker(self) -> IPAPickerPopup:
+        if self._ipa_picker is None:
+            self._ipa_picker = IPAPickerPopup(self, toggle_button=self.ipa_btn)
+            self._ipa_picker.character_selected.connect(self._insert_ipa_character)
+        return self._ipa_picker
 
     def _toggle_ipa_picker(self):
-        if self.ipa_picker.isVisible():
-            self.ipa_picker.hide()
+        if self._ipa_picker is not None and self._ipa_picker.isVisible():
+            self._ipa_picker.hide()
             return
 
+        picker = self.ipa_picker
         button_pos = self.ipa_btn.mapToGlobal(QPoint(0, 0))
-        self.ipa_picker.move(button_pos.x(), button_pos.y() + self.ipa_btn.height())
-        self.ipa_picker.show()
+        picker.move(button_pos.x(), button_pos.y() + self.ipa_btn.height())
+        picker.show()
 
     def _insert_ipa_character(self, character):
         self.editor.insertPlainText(character)
         self.editor.setFocus()
 
-    def eventFilter(self, obj, event):
-        if event.type() == QEvent.Type.MouseButtonPress and self.ipa_picker.isVisible():
-            click_pos = event.globalPosition().toPoint()
-            if not self.ipa_picker.geometry().contains(click_pos):
-                btn_pos = self.ipa_btn.mapToGlobal(QPoint(0, 0))
-                btn_rect = QRect(btn_pos, self.ipa_btn.size())
-                if not btn_rect.contains(click_pos):
-                    self.ipa_picker.hide()
-
-        return super().eventFilter(obj, event)
+    def hideEvent(self, event):
+        if self._ipa_picker is not None and self._ipa_picker.isVisible():
+            self._ipa_picker.hide()
+        super().hideEvent(event)
 
     def _insert_image(self):
         file_path, _ = QFileDialog.getOpenFileName(
@@ -1019,9 +1021,12 @@ class NotesTab(QWidget):
 
     def _open_gloss_dialog(self):
         dialog = GlossDialog(self)
-        if dialog.exec() == QDialog.DialogCode.Accepted:
-            gloss_text = dialog.get_markdown().strip()
-            self.editor.insertPlainText(f"\n::: gloss\n{gloss_text}\n:::\n")
+        try:
+            if dialog.exec() == QDialog.DialogCode.Accepted:
+                gloss_text = dialog.get_markdown().strip()
+                self.editor.insertPlainText(f"\n::: gloss\n{gloss_text}\n:::\n")
+        finally:
+            dialog.deleteLater()
 
     def _insert_table_macro(self):
         table_names = self.backend.grammar.list_tables()
@@ -1043,10 +1048,12 @@ class NotesTab(QWidget):
             entries, title="Cite Dictionary Word", prompt="Choose a word to cite in your chapter ({{w:word}}):",
             parent=self
         )
-
-        if picker.exec() and picker.selected_word:
-            self.editor.insertPlainText(f"{{{{w:{picker.selected_word['conlang']}}}}}")
-            self.editor.setFocus()
+        try:
+            if picker.exec() and picker.selected_word:
+                self.editor.insertPlainText(f"{{{{w:{picker.selected_word['conlang']}}}}}")
+                self.editor.setFocus()
+        finally:
+            picker.deleteLater()
 
     def _export_chapter_html(self):
         if self.current_section_index is None:
@@ -1151,6 +1158,8 @@ class NotesTab(QWidget):
             self.table_autosave_timer.start()
 
     def _autosave_current_table(self):
+        if self.backend.db is None or self.backend.db.conn is None:
+            return
         if self.table_listbox.selectedItems():
             self.save_grammar_table(silent=True)
 
@@ -1433,16 +1442,19 @@ class NotesTab(QWidget):
 
     def _show_syntax_help(self):
         dialog = QDialog(self)
-        dialog.setWindowTitle("ConlangMark & Syntax Guide")
-        dialog.resize(580, 540)
-        layout = QVBoxLayout(dialog)
+        try:
+            dialog.setWindowTitle("ConlangMark & Syntax Guide")
+            dialog.resize(580, 540)
+            layout = QVBoxLayout(dialog)
 
-        browser = QTextBrowser()
-        browser.setOpenExternalLinks(True)
-        browser.setHtml(CONLANGMARK_SYNTAX_HELP_HTML)
-        layout.addWidget(browser)
+            browser = QTextBrowser()
+            browser.setOpenExternalLinks(True)
+            browser.setHtml(CONLANGMARK_SYNTAX_HELP_HTML)
+            layout.addWidget(browser)
 
-        close_btn = QPushButton("Close Guide")
-        close_btn.clicked.connect(dialog.accept)
-        layout.addWidget(close_btn)
-        dialog.exec()
+            close_btn = QPushButton("Close Guide")
+            close_btn.clicked.connect(dialog.accept)
+            layout.addWidget(close_btn)
+            dialog.exec()
+        finally:
+            dialog.deleteLater()

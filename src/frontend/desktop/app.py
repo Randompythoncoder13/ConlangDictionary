@@ -64,7 +64,10 @@ class ConlangDictionaryApp(QMainWindow):
 
         if not self.backend.current_project_dir:
             dialog = OpenProjectDialog(self, allow_cancel=False)
-            dialog.exec()
+            try:
+                dialog.exec()
+            finally:
+                dialog.deleteLater()
 
         if self.backend.current_project_name:
             self.setWindowTitle(f"{self.backend.current_project_name} Dictionary")
@@ -694,30 +697,42 @@ class ConlangDictionaryApp(QMainWindow):
 
     def open_make_new_project(self):
         dialog = OpenProjectDialog(self, allow_cancel=True)
-        if dialog.exec():
-            self.auto_open_action.setChecked(self.backend.projects.get_auto_open_last_project())
-            self._refresh_all_views()
+        try:
+            if dialog.exec():
+                self.auto_open_action.setChecked(self.backend.projects.get_auto_open_last_project())
+                self._refresh_all_views()
+        finally:
+            dialog.deleteLater()
 
     def fork_project(self):
         dialog = ForkProjectDialog(self)
-        if dialog.exec() and dialog.forked_name:
-            if dialog.opened_fork:
-                self._refresh_all_views()
-                self.show_status(f"Forked and switched to project '{dialog.forked_name}'.")
-            else:
-                self._rebuild_recent_projects_menu()
-                self.show_status(f"Created fork '{dialog.forked_name}'.")
+        try:
+            if dialog.exec() and dialog.forked_name:
+                if dialog.opened_fork:
+                    self._refresh_all_views()
+                    self.show_status(f"Forked and switched to project '{dialog.forked_name}'.")
+                else:
+                    self._rebuild_recent_projects_menu()
+                    self.show_status(f"Created fork '{dialog.forked_name}'.")
+        finally:
+            dialog.deleteLater()
 
     def rename_project(self):
         dialog = RenameProjectDialog(self)
-        if dialog.exec():
-            self._rebuild_recent_projects_menu()
-            self.update_status_bar()
+        try:
+            if dialog.exec():
+                self._rebuild_recent_projects_menu()
+                self.update_status_bar()
+        finally:
+            dialog.deleteLater()
 
     def delete_project(self):
         dialog = ImportantWarningDialog("Are you sure you wish to delete this project?", self)
-        if not dialog.exec():
-            return
+        try:
+            if not dialog.exec():
+                return
+        finally:
+            dialog.deleteLater()
 
         try:
             self.backend.delete_current_project()
@@ -726,37 +741,46 @@ class ConlangDictionaryApp(QMainWindow):
             return
 
         open_dialog = OpenProjectDialog(self, allow_cancel=True)
-        if open_dialog.exec():
-            self._refresh_all_views()
-        else:
-            sys.exit()
+        try:
+            if open_dialog.exec():
+                self._refresh_all_views()
+            else:
+                sys.exit()
+        finally:
+            open_dialog.deleteLater()
 
     def open_github_sync(self):
         dialog = GitHubSyncDialog(self)
-        dialog.exec()
-        if dialog.did_pull:
-            self._refresh_all_views()
+        try:
+            dialog.exec()
+            if dialog.did_pull:
+                self._refresh_all_views()
+        finally:
+            dialog.deleteLater()
 
     def import_csv_file(self):
         self.backend.record_undo("Import CSV", domains=("dictionary",))
         dialog = ImportCsvDialog(self.backend, self)
-        if dialog.exec() and dialog.import_summary:
-            s = dialog.import_summary
-            self.tab_dictionary.update_filter_pos_listbox()
-            self.tab_dictionary.update_tag_filter_listbox()
-            self.tab_dictionary.update_word_display()
-            self.tab_stats.refresh_stats_page()
-            self.tab_ipa.refresh_inventory_highlight()
-            self.tab_flashcards.refresh_filters()
-            self.update_status_bar()
-            self.update_undo_redo_actions()
+        try:
+            if dialog.exec() and dialog.import_summary:
+                s = dialog.import_summary
+                self.tab_dictionary.update_filter_pos_listbox()
+                self.tab_dictionary.update_tag_filter_listbox()
+                self.tab_dictionary.update_word_display()
+                self.tab_stats.refresh_stats_page()
+                self.tab_ipa.refresh_inventory_highlight()
+                self.tab_flashcards.refresh_filters()
+                self.update_status_bar()
+                self.update_undo_redo_actions()
 
-            msg = f"CSV Import complete: {s['added']} added, {s['updated']} updated, {s['skipped']} skipped."
-            if s["errors"]:
-                msg += f"\n\nWarnings ({len(s['errors'])}):\n" + "\n".join(s["errors"][:5])
+                msg = f"CSV Import complete: {s['added']} added, {s['updated']} updated, {s['skipped']} skipped."
+                if s["errors"]:
+                    msg += f"\n\nWarnings ({len(s['errors'])}):\n" + "\n".join(s["errors"][:5])
 
-            QMessageBox.information(self, "CSV Import", msg)
-            self.show_status(f"Imported {s['added']} word(s) from CSV.")
+                QMessageBox.information(self, "CSV Import", msg)
+                self.show_status(f"Imported {s['added']} word(s) from CSV.")
+        finally:
+            dialog.deleteLater()
 
     def save_csv_file(self):
         default_name = f"{self.backend.current_project_name or 'dictionary'}.csv"
@@ -811,9 +835,11 @@ class ConlangDictionaryApp(QMainWindow):
                 dialog = ImportantWarningDialog(
                     "A project with the same name already exists! Do you wish to replace this project?", self
                 )
-
-                if not dialog.exec():
-                    return
+                try:
+                    if not dialog.exec():
+                        return
+                finally:
+                    dialog.deleteLater()
 
                 project_name = self.backend.import_project_zip(file_name, overwrite=True)
 
@@ -835,10 +861,12 @@ class ConlangDictionaryApp(QMainWindow):
             entries, title="Quick Jump to Word (Ctrl+P)",
             prompt="Type a conlang word, English translation, or IPA to jump straight to it:", parent=self
         )
-
-        if picker.exec() and picker.selected_uuid:
-            self.tab_dictionary.select_word_in_table(picker.selected_uuid)
-            self.focus_dictionary_panel()
+        try:
+            if picker.exec() and picker.selected_uuid:
+                self.tab_dictionary.select_word_in_table(picker.selected_uuid)
+                self.focus_dictionary_panel()
+        finally:
+            picker.deleteLater()
 
     def open_swadesh_checklist(self):
         def _coin_word(concept: str):
@@ -859,43 +887,71 @@ class ConlangDictionaryApp(QMainWindow):
     # --- Settings / Dialog Actions ---
 
     def open_appearance_settings(self):
-        AppearanceSettingsDialog(self).exec()
+        dlg = AppearanceSettingsDialog(self)
+        try:
+            dlg.exec()
+        finally:
+            dlg.deleteLater()
 
     def manage_fonts(self):
-        FontManagerDialog(self).exec()
+        dlg = FontManagerDialog(self)
+        try:
+            dlg.exec()
+        finally:
+            dlg.deleteLater()
         self.apply_ui_zoom_and_font_size(persist=False)
 
     def manage_custom_fields(self):
         dlg = ManageCustomFieldsDialog(self.backend, self)
-        dlg.exec()
-        if dlg.changed:
-            self.tab_dictionary.update_word_display()
-            self.update_undo_redo_actions()
+        try:
+            dlg.exec()
+            if dlg.changed:
+                self.tab_dictionary.update_word_display()
+                self.update_undo_redo_actions()
+        finally:
+            dlg.deleteLater()
 
     def add_font_script(self):
-        CustomFontManagerDialog(self).exec()
+        dlg = CustomFontManagerDialog(self)
+        try:
+            dlg.exec()
+        finally:
+            dlg.deleteLater()
 
     def manage_images(self):
-        ImageManagementDialog(self).exec()
+        dlg = ImageManagementDialog(self)
+        try:
+            dlg.exec()
+        finally:
+            dlg.deleteLater()
 
     def make_feature_request(self):
         msg = QMessageBox(self)
-        msg.setWindowTitle("Feature Request")
-        msg.setText(f"Make a feature request at <a href='{SUPPORT_LINKS['feature_request']}'>this google form</a>.")
-        msg.exec()
+        try:
+            msg.setWindowTitle("Feature Request")
+            msg.setText(f"Make a feature request at <a href='{SUPPORT_LINKS['feature_request']}'>this google form</a>.")
+            msg.exec()
+        finally:
+            msg.deleteLater()
 
     def make_bug_report(self):
         msg = QMessageBox(self)
-        msg.setWindowTitle("Report a Bug")
-        msg.setText(f"Make a bug report at <a href='{SUPPORT_LINKS['bug_report']}'>this google form</a>.")
-        msg.exec()
+        try:
+            msg.setWindowTitle("Report a Bug")
+            msg.setText(f"Make a bug report at <a href='{SUPPORT_LINKS['bug_report']}'>this google form</a>.")
+            msg.exec()
+        finally:
+            msg.deleteLater()
 
     def donate_kofi(self):
         msg = QMessageBox(self)
-        msg.setWindowTitle("Donation")
-        url = SUPPORT_LINKS["kofi"]
-        msg.setText(f"Make a donation at the website below or click <a href='{url}'>here</a>.\n{url}")
-        msg.exec()
+        try:
+            msg.setWindowTitle("Donation")
+            url = SUPPORT_LINKS["kofi"]
+            msg.setText(f"Make a donation at the website below or click <a href='{url}'>here</a>.\n{url}")
+            msg.exec()
+        finally:
+            msg.deleteLater()
 
     def closeEvent(self, event):
         self._save_workspace_layout()
@@ -919,55 +975,6 @@ class ConlangDictionaryApp(QMainWindow):
 
         self._apply_tab_descender_fix()
         self.update_status_bar()
-
-    def _apply_tab_descender_fix(self):
-        app = QApplication.instance()
-        base_font = app.font() if app is not None else self.font()
-        fm = QFontMetrics(base_font)
-        line_h = max(18, fm.height() + fm.descent())
-        tab_min_h = max(32, line_h + 12)
-        title_bar_h = tab_min_h + 4
-        label_min_h = line_h + 6
-
-        tab_qss = f"""
-            ads--CDockAreaTitleBar {{
-                min-height: {title_bar_h}px;
-            }}
-            ads--CDockAreaTabBar {{
-                min-height: {tab_min_h}px;
-            }}
-            ads--CDockWidgetTab {{
-                min-height: {tab_min_h}px;
-                padding: 4px 10px 6px 10px;
-            }}
-            ads--CDockWidgetTab QLabel {{
-                min-height: {label_min_h}px;
-                padding-top: 2px;
-                padding-bottom: 4px;
-            }}
-            QTabBar::tab {{
-                min-height: {max(28, tab_min_h - 2)}px;
-                padding: 5px 12px 7px 12px;
-            }}
-        """
-
-        self.setStyleSheet(tab_qss)
-        if hasattr(self, "dock_manager") and hasattr(self.dock_manager, "setStyleSheet"):
-            try:
-                self.dock_manager.setStyleSheet(tab_qss)
-            except Exception:
-                pass
-
-        for dock in getattr(self, "docks", []):
-            if hasattr(dock, "tabWidget"):
-                tw = dock.tabWidget()
-                if tw is not None and hasattr(tw, "setMinimumHeight"):
-                    try:
-                        tw.setMinimumHeight(tab_min_h)
-                        if tw.layout() is not None:
-                            tw.layout().setContentsMargins(6, 3, 6, 5)
-                    except Exception:
-                        pass
 
 
 def apply_desktop_app_font(

@@ -735,11 +735,13 @@ class MorphologyTab(QWidget):
             prompt="Choose a dictionary word to preview in this paradigm:",
             parent=self,
         )
-
-        if picker.exec() and picker.selected_word:
-            self.par_sample_edit.setText(picker.selected_word["conlang"])
-            if self._current_paradigm_id:
-                self.save_paradigm()
+        try:
+            if picker.exec() and picker.selected_word:
+                self.par_sample_edit.setText(picker.selected_word["conlang"])
+                if self._current_paradigm_id:
+                    self.save_paradigm()
+        finally:
+            picker.deleteLater()
 
     def save_paradigm(self):
         name = self.par_name_edit.text().strip()
@@ -856,16 +858,18 @@ class MorphologyTab(QWidget):
         dlg = _CellRulesDialog(
             self.backend.morphology.get_rules(), par["cell_rule_ids"][row][col], cell_title, parent=self
         )
+        try:
+            if dlg.exec() == QDialog.DialogCode.Accepted:
+                self.backend.record_undo(f"Edit paradigm cell {cell_title}", domains=("morphology",))
+                grid = [list(r) for r in par["cell_rule_ids"]]
+                grid[row][col] = dlg.get_selected_rule_ids()
+                self.backend.morphology.update_paradigm(par["id"], cell_rule_ids=grid)
+                self._render_paradigm_preview()
 
-        if dlg.exec() == QDialog.DialogCode.Accepted:
-            self.backend.record_undo(f"Edit paradigm cell {cell_title}", domains=("morphology",))
-            grid = [list(r) for r in par["cell_rule_ids"]]
-            grid[row][col] = dlg.get_selected_rule_ids()
-            self.backend.morphology.update_paradigm(par["id"], cell_rule_ids=grid)
-            self._render_paradigm_preview()
-
-            if hasattr(self.main_app, "update_undo_redo_actions"):
-                self.main_app.update_undo_redo_actions()
+                if hasattr(self.main_app, "update_undo_redo_actions"):
+                    self.main_app.update_undo_redo_actions()
+        finally:
+            dlg.deleteLater()
 
     def generate_table_into_notes(self):
         if not self.par_name_edit.text().strip():

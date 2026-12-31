@@ -404,8 +404,11 @@ class SoundChangeTab(QWidget):
             "Proceed?",
             self,
         )
-        if not dialog.exec():
-            return
+        try:
+            if not dialog.exec():
+                return
+        finally:
+            dialog.deleteLater()
 
         updated = 0
         for row in targets:

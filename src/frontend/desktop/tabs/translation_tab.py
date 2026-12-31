@@ -169,23 +169,29 @@ class TranslationTab(QWidget):
 
     def open_capitalization_rules(self):
         dlg = CapitalizationRulesDialog(self.backend, parent=self)
-        if dlg.exec() == QDialog.DialogCode.Accepted:
-            if hasattr(self.main_app, "update_undo_redo_actions"):
-                self.main_app.update_undo_redo_actions()
-            if self.source_edit.toPlainText().strip():
-                self.run_translation()
-            if hasattr(self.main_app, "show_status"):
-                self.main_app.show_status("Updated language capitalization rules.")
+        try:
+            if dlg.exec() == QDialog.DialogCode.Accepted:
+                if hasattr(self.main_app, "update_undo_redo_actions"):
+                    self.main_app.update_undo_redo_actions()
+                if self.source_edit.toPlainText().strip():
+                    self.run_translation()
+                if hasattr(self.main_app, "show_status"):
+                    self.main_app.show_status("Updated language capitalization rules.")
+        finally:
+            dlg.deleteLater()
 
     def open_pass_through_settings(self):
         dlg = PassThroughDialog(self.backend, parent=self)
-        if dlg.exec() == QDialog.DialogCode.Accepted:
-            if hasattr(self.main_app, "update_undo_redo_actions"):
-                self.main_app.update_undo_redo_actions()
-            if self.source_edit.toPlainText().strip():
-                self.run_translation()
-            if hasattr(self.main_app, "show_status"):
-                self.main_app.show_status("Updated pass-through names list.")
+        try:
+            if dlg.exec() == QDialog.DialogCode.Accepted:
+                if hasattr(self.main_app, "update_undo_redo_actions"):
+                    self.main_app.update_undo_redo_actions()
+                if self.source_edit.toPlainText().strip():
+                    self.run_translation()
+                if hasattr(self.main_app, "show_status"):
+                    self.main_app.show_status("Updated pass-through names list.")
+        finally:
+            dlg.deleteLater()
 
     def _show_breakdown_context_menu(self, pos):
         index = self.tokens_table.indexAt(pos)

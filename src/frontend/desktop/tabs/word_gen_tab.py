@@ -432,8 +432,11 @@ class WordGenTab(QWidget):
             dialog = WarningDialog(
                 "An existing pattern has this name, are you sure you want to overwrite that?", self
             )
-            if not dialog.exec():
-                return
+            try:
+                if not dialog.exec():
+                    return
+            finally:
+                dialog.deleteLater()
 
         self.backend.word_generator.save_preset(
             name, settings["mainPattern"], settings["patterns"], overwrite=True

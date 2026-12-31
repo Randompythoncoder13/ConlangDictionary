@@ -523,19 +523,27 @@ class DictionaryTab(QWidget):
     # --- CRUD & Bulk Operations ---
 
     def add_word(self, word=None, flag=None, default_english=None, on_saved=None):
-        self.add_word_dialog = WordDialog(
+        dialog = WordDialog(
             self.backend.dictionary.word_classes,
             parent=self,
             default_word=word,
             default_english=default_english,
         )
-        self.add_word_dialog.save_and_continue.connect(
+        self.add_word_dialog = dialog
+        dialog.save_and_continue.connect(
             lambda data: self._commit_new_word_data(data, select_after=bool(flag), on_saved=on_saved)
         )
-        self.add_word_dialog.accepted.connect(
-            lambda: self._process_new_word(flag=flag, on_saved=on_saved)
+        dialog.accepted.connect(
+            lambda dlg=dialog: self._process_new_word(dialog=dlg, flag=flag, on_saved=on_saved)
         )
-        self.add_word_dialog.show()
+        dialog.finished.connect(
+            lambda _res, dlg=dialog: self._clear_dialog_ref("add_word_dialog", dlg)
+        )
+        dialog.show()
+
+    def _clear_dialog_ref(self, attr_name: str, dialog):
+        if getattr(self, attr_name, None) is dialog:
+            setattr(self, attr_name, None)
 
     def _commit_new_word_data(self, new_data: dict, select_after: bool = False, on_saved=None):
         self.backend.record_undo(f"Add word '{new_data['conlang']}'", domains=("dictionary",))
@@ -562,8 +570,9 @@ class DictionaryTab(QWidget):
         if callable(on_saved):
             on_saved(new_entry)
 
-    def _process_new_word(self, flag=None, on_saved=None):
-        new_data = self.add_word_dialog.new_entry_data
+    def _process_new_word(self, dialog=None, flag=None, on_saved=None):
+        dlg = dialog or getattr(self, "add_word_dialog", None)
+        new_data = dlg.new_entry_data if dlg is not None else None
         if not new_data:
             return
         self._commit_new_word_data(new_data, select_after=bool(flag), on_saved=on_saved)
@@ -705,24 +714,31 @@ class DictionaryTab(QWidget):
             return
 
         word_id = self.tree.item(selected_row, 0).data(Qt.ItemDataRole.UserRole)
-        self.entry_to_edit = self.backend.dictionary.get_word_by_id(word_id)
-        if not self.entry_to_edit:
+        entry = self.backend.dictionary.get_word_by_id(word_id)
+        self.entry_to_edit = entry
+        if not entry:
             return
 
-        self.edit_word_dialog = WordDialog(self.backend.dictionary.word_classes, self, self.entry_to_edit)
-        self.edit_word_dialog.accepted.connect(self._process_edit_word)
-        self.edit_word_dialog.show()
+        dialog = WordDialog(self.backend.dictionary.word_classes, self, entry)
+        self.edit_word_dialog = dialog
+        dialog.accepted.connect(lambda dlg=dialog, target=entry: self._process_edit_word(dlg, target))
+        dialog.finished.connect(
+            lambda _res, dlg=dialog: self._clear_dialog_ref("edit_word_dialog", dlg)
+        )
+        dialog.show()
 
-    def _process_edit_word(self):
-        new_data = self.edit_word_dialog.new_entry_data
-        if not new_data or not self.entry_to_edit:
+    def _process_edit_word(self, dialog=None, entry_to_edit=None):
+        dlg = dialog or getattr(self, "edit_word_dialog", None)
+        target_entry = entry_to_edit or getattr(self, "entry_to_edit", None)
+        new_data = dlg.new_entry_data if dlg is not None else None
+        if not new_data or not target_entry:
             return
 
-        self.backend.record_undo(f"Edit word '{self.entry_to_edit['conlang']}'", domains=("dictionary",))
+        self.backend.record_undo(f"Edit word '{target_entry['conlang']}'", domains=("dictionary",))
 
         try:
             updated_entry, tags_updated = self.backend.dictionary.update_word(
-                word_id=self.entry_to_edit["id"], conlang=new_data["conlang"], english=new_data["english"],
+                word_id=target_entry["id"], conlang=new_data["conlang"], english=new_data["english"],
                 pos=new_data["pos"], description=new_data["description"], tags=new_data["tags"], ipa=new_data["ipa"],
                 syllable=new_data["syllable"], custom_fields=new_data.get("custom_fields")
             )
@@ -799,22 +815,31 @@ class DictionaryTab(QWidget):
 
     def manage_tags(self):
         dialog = ManageTagsDialog(self.backend, self)
-        dialog.exec()
-        if dialog.tags_changed:
-            self.update_tag_filter_listbox()
+        try:
+            dialog.exec()
+            if dialog.tags_changed:
+                self.update_tag_filter_listbox()
+        finally:
+            dialog.deleteLater()
 
     def manage_pos(self):
         dialog = ManagePOSDialog(self.backend, self)
-        dialog.exec()
-        if dialog.pos_changed:
-            self.update_filter_pos_listbox()
+        try:
+            dialog.exec()
+            if dialog.pos_changed:
+                self.update_filter_pos_listbox()
+        finally:
+            dialog.deleteLater()
 
     def manage_custom_fields(self):
         dialog = ManageCustomFieldsDialog(self.backend, self)
-        dialog.exec()
-        if dialog.changed:
-            self.update_word_display()
-            self._refresh_dependent_views()
+        try:
+            dialog.exec()
+            if dialog.changed:
+                self.update_word_display()
+                self._refresh_dependent_views()
+        finally:
+            dialog.deleteLater()
 
     def toggle_font(self, no_recur=False):
         saved_row = self.tree.currentRow()
@@ -912,9 +937,11 @@ class DictionaryTab(QWidget):
     def _pick_target_word_id(self, title: str, prompt: str, exclude_id: str) -> str | None:
         sorted_entries = self.backend.filter_dictionary()
         picker = WordPickerDialog(sorted_entries, title=title, prompt=prompt, exclude_ids={exclude_id}, parent=self)
-
-        if picker.exec():
-            return picker.selected_uuid
+        try:
+            if picker.exec():
+                return picker.selected_uuid
+        finally:
+            picker.deleteLater()
 
         return None
 
